@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: screenshare
+    name: ainda-estou-aqui-videos
     runtime: node
     plan: free
     buildCommand: npm install
