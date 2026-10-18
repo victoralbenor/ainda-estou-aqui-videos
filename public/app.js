@@ -5,6 +5,7 @@
 const CODEC_ORDER = ['video/H264', 'video/VP9', 'video/AV1', 'video/VP8'];
 
 const RESOLUTIONS = {
+  auto: { max: true, width: 1920, height: 1080 }, // source resolution, capped at 1080p
   '720p60': { width: 1280, height: 720 },
   '1080p60': { width: 1920, height: 1080 },
   '1440p60': { width: 2560, height: 1440 },
@@ -38,6 +39,126 @@ function initRoom(roomId) {
   const grid = $('grid');
   const canShare = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
 
+  // ---------- UI state: sidebar + layouts ----------
+  const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
+
+  const room = $('room');
+  const mobileMq = window.matchMedia('(max-width: 720px)');
+  let collapsed = lsGet('sidebarCollapsed') === '1';
+  let drawerOpen = false; // mobile only; always starts closed
+
+  function applySidebar() {
+    room.classList.toggle('collapsed', collapsed);
+    room.classList.toggle('drawer-open', drawerOpen);
+    const expanded = String(mobileMq.matches ? drawerOpen : !collapsed);
+    for (const id of ['collapse', 'expand', 'menu-fab']) $(id).setAttribute('aria-expanded', expanded);
+  }
+  function toggleSidebar() {
+    if (mobileMq.matches) drawerOpen = !drawerOpen;
+    else { collapsed = !collapsed; lsSet('sidebarCollapsed', collapsed ? '1' : '0'); }
+    applySidebar();
+    const open = mobileMq.matches ? drawerOpen : !collapsed;
+    const btn = $(open ? 'collapse' : mobileMq.matches ? 'menu-fab' : 'expand');
+    if (btn && btn.offsetParent !== null) btn.focus({ preventScroll: true });
+  }
+  $('collapse').onclick = toggleSidebar;
+  $('expand').onclick = toggleSidebar;
+  $('menu-fab').onclick = toggleSidebar;
+  $('backdrop').onclick = () => { drawerOpen = false; applySidebar(); };
+  const onMqChange = () => { drawerOpen = false; applySidebar(); };
+  if (mobileMq.addEventListener) mobileMq.addEventListener('change', onMqChange);
+  else if (mobileMq.addListener) mobileMq.addListener(onMqChange);
+  applySidebar();
+
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (e.key === 'Escape' && drawerOpen) { drawerOpen = false; applySidebar(); return; }
+    if (e.key !== 'b' && e.key !== 'B') return;
+    const a = document.activeElement;
+    if (a && (/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) || a.isContentEditable)) return;
+    if ($('who').open) return;
+    e.preventDefault();
+    toggleSidebar();
+  });
+
+  const LAYOUTS = { grid: 'Grade', spotlight: 'Destaque', row: 'Lado a lado', focus: 'Foco' };
+  let layout = Object.prototype.hasOwnProperty.call(LAYOUTS, lsGet('layout')) ? lsGet('layout') : 'grid';
+  let selectedKey = null; // null = auto (most recent remote sharer, else local)
+  let tileSeq = 0;
+  const layoutBtns = [...document.querySelectorAll('#layouts [data-layout]')];
+  layoutBtns.forEach((b) => { b.onclick = () => { layout = b.dataset.layout; lsSet('layout', layout); relayout(); }; });
+
+  function resolveSelected() {
+    if (!tiles.size) return null;
+    if (selectedKey && tiles.has(selectedKey)) return selectedKey;
+    selectedKey = null;
+    let best = null;
+    for (const t of tiles.values()) if (t.key !== 'local' && (!best || t.seq > best.seq)) best = t;
+    if (best) return best.key;
+    return tiles.has('local') ? 'local' : tiles.keys().next().value;
+  }
+
+  const orderedTiles = () => [...grid.children].map((el) => el._tile).filter(Boolean);
+
+  function stepFocus(d) {
+    const list = orderedTiles();
+    if (list.length < 2) return;
+    const i = list.findIndex((t) => t.key === resolveSelected());
+    selectedKey = list[(i + d + list.length) % list.length].key;
+    relayout();
+  }
+  $('focus-prev').onclick = () => stepFocus(-1);
+  $('focus-next').onclick = () => stepFocus(1);
+
+  // Grade: pick the columns/rows that make 16:9 tiles as large as possible in the area.
+  function fitGrid() {
+    const n = tiles.size;
+    if (layout !== 'grid' || !n) return;
+    const W = grid.clientWidth, H = grid.clientHeight;
+    const gap = parseFloat(getComputedStyle(grid).columnGap) || 8;
+    let cols = n === 1 ? 1 : n <= 4 ? 2 : 3;
+    if (W > 0 && H > 0) {
+      let bestW = -1;
+      for (let c = 1; c <= n; c++) {
+        const r = Math.ceil(n / c);
+        const w = Math.min((W - (c - 1) * gap) / c, ((H - (r - 1) * gap) / r) * 16 / 9);
+        if (w > bestW + 0.5) { bestW = w; cols = c; }
+      }
+    }
+    grid.style.setProperty('--cols', cols);
+    grid.style.setProperty('--rows', Math.ceil(n / cols));
+  }
+  if (window.ResizeObserver) new ResizeObserver(fitGrid).observe(grid);
+
+  function relayout() {
+    const sel = resolveSelected();
+    grid.className = 'layout-' + layout + (tiles.size > 1 ? ' has-thumbs' : '');
+    for (const t of tiles.values()) t.el.classList.toggle('main', t.key === sel);
+    for (const b of layoutBtns) {
+      const on = b.dataset.layout === layout;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-checked', String(on));
+    }
+    $('layout-name').textContent = LAYOUTS[layout];
+    const nav = $('focusnav');
+    nav.hidden = !(layout === 'focus' && tiles.size > 1);
+    if (!nav.hidden) {
+      const list = orderedTiles();
+      const i = list.findIndex((t) => t.key === sel);
+      $('focus-label').textContent = `${i + 1}/${list.length} · ${tiles.get(sel).label.textContent}`;
+    }
+    fitGrid();
+  }
+
+  function setShareUI(live) {
+    for (const id of ['share', 'share-rail']) $(id).classList.toggle('live', live);
+    const text = live ? 'Parar de compartilhar' : 'Compartilhar tela';
+    $('share').querySelector('.lbl').textContent = text;
+    $('share-rail').title = text;
+    $('share-rail').setAttribute('aria-label', text);
+  }
+
   // ---------- name ----------
   let myName = '';
   try { myName = localStorage.getItem('name') || ''; } catch { /* ignore */ }
@@ -54,6 +175,7 @@ function initRoom(roomId) {
     const t = tiles.get('local');
     if (t) t.label.textContent = myName + ' (você)';
     renderPeers();
+    relayout();
   }
   $('name').onchange = () => setMyName($('name').value);
 
@@ -70,20 +192,24 @@ function initRoom(roomId) {
     });
   }
 
-  $('copy').onclick = async () => {
+  async function copyLink() {
+    const lbl = $('copy').querySelector('.lbl');
     try {
       await navigator.clipboard.writeText(location.href);
-      $('copy').textContent = 'Copiado!';
+      lbl.textContent = 'Copiado!';
+      $('copy-rail').title = 'Copiado!';
     } catch {
       prompt('Copie este link:', location.href);
     }
-    setTimeout(() => { $('copy').textContent = 'Copiar link'; }, 1500);
-  };
+    setTimeout(() => { lbl.textContent = 'Copiar link'; $('copy-rail').title = 'Copiar link'; }, 1500);
+  }
+  $('copy').onclick = copyLink;
+  $('copy-rail').onclick = copyLink;
 
   if (!canShare) {
     $('share').hidden = true;
-    $('res').parentElement.hidden = true;
-    $('bitrate').parentElement.hidden = true;
+    $('share-rail').hidden = true;
+    $('quality-group').hidden = true;
     show('viewonly');
   }
 
@@ -144,6 +270,7 @@ function initRoom(roomId) {
           const t = tiles.get(p.id);
           if (t) t.label.textContent = p.name;
           renderPeers();
+          relayout();
         }
         break;
       }
@@ -307,7 +434,16 @@ function initRoom(roomId) {
     info.append(label, stats);
     el.append(info);
 
-    const t = { key, el, video, label, stats, userMuted: false };
+    const t = { key, el, video, label, stats, userMuted: false, seq: ++tileSeq };
+    el._tile = t;
+    // In spotlight/focus a single click selects the tile (double-click still goes fullscreen).
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('.bar, .enable-audio')) return;
+      if ((layout === 'spotlight' || layout === 'focus') && selectedKey !== key) {
+        selectedKey = key;
+        relayout();
+      }
+    });
 
     const bar = document.createElement('div');
     bar.className = 'bar';
@@ -372,11 +508,14 @@ function initRoom(roomId) {
     ul.textContent = '';
     const add = (name, sharing, you) => {
       const li = document.createElement('li');
-      li.textContent = name + (you ? ' (você)' : '');
+      const nm = document.createElement('span');
+      nm.className = 'name';
+      nm.textContent = name + (you ? ' (você)' : '');
+      li.append(nm);
       if (sharing) {
         const tag = document.createElement('span');
         tag.className = 'tag';
-        tag.textContent = 'AINDA ESTOU AQUI';
+        tag.textContent = 'LIVE';
         li.append(tag);
       }
       ul.append(li);
@@ -384,18 +523,28 @@ function initRoom(roomId) {
     add(myName, !!local, true);
     for (const p of peers.values()) add(p.name, p.sharing, false);
     $('empty').hidden = tiles.size > 0;
+    relayout();
   }
 
   function setStatus(text) { $('status').textContent = text; }
 
   // ---------- sharing ----------
   const qualityRes = () => RESOLUTIONS[$('res').value];
-  const qualityBps = () => Number($('bitrate').value) * 1e6;
+  function qualityBps() {
+    const v = $('bitrate').value;
+    if (v !== 'auto') return Number(v) * 1e6;
+    // Generous ceiling scaled by the actual sending resolution; congestion control adapts below it.
+    const s = local && local.video.getSettings ? local.video.getSettings() : null;
+    if (!s || !s.width || !s.height) return 16e6;
+    const mbps = Math.round((s.width * s.height) / (1920 * 1080) * 16);
+    return Math.min(40, Math.max(6, mbps)) * 1e6;
+  }
 
   function videoConstraints() {
     const c = { frameRate: { ideal: 60, max: 60 } };
     const res = qualityRes();
-    if (res) { c.width = { ideal: res.width }; c.height = { ideal: res.height }; }
+    if (res && res.max) { c.width = { max: res.width }; c.height = { max: res.height }; }
+    else if (res) { c.width = { ideal: res.width }; c.height = { ideal: res.height }; }
     return c;
   }
 
@@ -436,8 +585,7 @@ function initRoom(roomId) {
     grid.prepend(t.el);
 
     for (const p of peers.values()) addShareTo(p);
-    $('share').textContent = 'Parar de compartilhar';
-    $('share').classList.add('live');
+    setShareUI(true);
     renderPeers();
   }
 
@@ -455,11 +603,11 @@ function initRoom(roomId) {
     }
     removeTile('local');
     $('noaudio').hidden = true;
-    $('share').textContent = 'Compartilhar tela';
-    $('share').classList.remove('live');
+    setShareUI(false);
   }
 
   $('share').onclick = () => (local ? stopShare() : startShare());
+  $('share-rail').onclick = () => (local ? stopShare() : startShare());
 
   function addShareTo(p) {
     for (const track of local.stream.getTracks()) {
