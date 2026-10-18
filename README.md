@@ -1,4 +1,4 @@
-# Screenshare
+# Ainda Estou Aqui Videos
 
 Browser-based screen sharing for a small group (2 to 5 friends), tuned for games. Video goes directly between browsers (WebRTC, peer-to-peer), so there is no account, no chat, and no voice call. Settings aim for smooth 60 fps, high bitrate, hardware H.264 encoding, and low-latency playback.
 

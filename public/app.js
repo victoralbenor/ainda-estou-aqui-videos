@@ -42,7 +42,7 @@ function initRoom(roomId) {
   let myName = '';
   try { myName = localStorage.getItem('name') || ''; } catch { /* ignore */ }
   if (!myName) {
-    myName = 'guest-' + String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+    myName = 'convidado-' + String(Math.floor(Math.random() * 10000)).padStart(4, '0');
     try { localStorage.setItem('name', myName); } catch { /* ignore */ }
   }
   $('name').value = myName;
@@ -52,18 +52,18 @@ function initRoom(roomId) {
     try { localStorage.setItem('name', myName); } catch { /* ignore */ }
     sendWs({ type: 'name', name: myName });
     const t = tiles.get('local');
-    if (t) t.label.textContent = myName + ' (you)';
+    if (t) t.label.textContent = myName + ' (você)';
     renderPeers();
   };
 
   $('copy').onclick = async () => {
     try {
       await navigator.clipboard.writeText(location.href);
-      $('copy').textContent = 'Copied!';
+      $('copy').textContent = 'Copiado!';
     } catch {
-      prompt('Copy this link:', location.href);
+      prompt('Copie este link:', location.href);
     }
-    setTimeout(() => { $('copy').textContent = 'Copy link'; }, 1500);
+    setTimeout(() => { $('copy').textContent = 'Copiar link'; }, 1500);
   };
 
   if (!canShare) {
@@ -80,7 +80,7 @@ function initRoom(roomId) {
   const sendSignal = (to, data) => sendWs({ type: 'signal', to, data });
 
   async function connect() {
-    setStatus('Connecting…');
+    setStatus('Conectando…');
     try {
       const cfg = await (await fetch('/config')).json();
       if (cfg.iceServers && cfg.iceServers.length) iceServers = cfg.iceServers;
@@ -98,11 +98,11 @@ function initRoom(roomId) {
       if (ws !== sock) return;
       teardown();
       if (ev.code === 4000 || ev.code === 4001) {
-        setStatus(ev.code === 4001 ? 'Room is full.' : 'Invalid room link.');
+        setStatus(ev.code === 4001 ? 'A sala está cheia.' : 'Link de sala inválido.');
         return;
       }
       const delay = Math.min(500 * 2 ** retry++, 8000);
-      setStatus('Disconnected, retrying…');
+      setStatus('Desconectado, tentando novamente…');
       setTimeout(connect, delay);
     };
   }
@@ -287,7 +287,7 @@ function initRoom(roomId) {
     info.className = 'info';
     const label = document.createElement('span');
     label.className = 'label';
-    label.textContent = isLocal ? name + ' (you)' : name;
+    label.textContent = isLocal ? name + ' (você)' : name;
     const stats = document.createElement('span');
     stats.className = 'stats';
     info.append(label, stats);
@@ -299,11 +299,11 @@ function initRoom(roomId) {
     bar.className = 'bar';
     if (!isLocal) {
       const mute = document.createElement('button');
-      mute.textContent = 'Mute';
+      mute.textContent = 'Silenciar';
       mute.onclick = () => {
         t.userMuted = !t.userMuted;
         video.muted = t.userMuted;
-        mute.textContent = t.userMuted ? 'Unmute' : 'Mute';
+        mute.textContent = t.userMuted ? 'Ativar som' : 'Silenciar';
       };
       const vol = document.createElement('input');
       vol.type = 'range';
@@ -314,7 +314,7 @@ function initRoom(roomId) {
 
       const enable = document.createElement('button');
       enable.className = 'enable-audio';
-      enable.textContent = 'Click to enable audio';
+      enable.textContent = 'Clique para ativar o áudio';
       enable.hidden = true;
       enable.onclick = () => {
         video.muted = t.userMuted;
@@ -327,7 +327,7 @@ function initRoom(roomId) {
     const spacer = document.createElement('span');
     spacer.className = 'grow';
     const fs = document.createElement('button');
-    fs.textContent = 'Fullscreen';
+    fs.textContent = 'Tela cheia';
     fs.onclick = () => toggleFullscreen(el);
     bar.append(spacer, fs);
     el.append(bar);
@@ -358,11 +358,11 @@ function initRoom(roomId) {
     ul.textContent = '';
     const add = (name, sharing, you) => {
       const li = document.createElement('li');
-      li.textContent = name + (you ? ' (you)' : '');
+      li.textContent = name + (you ? ' (você)' : '');
       if (sharing) {
         const tag = document.createElement('span');
         tag.className = 'tag';
-        tag.textContent = 'LIVE';
+        tag.textContent = 'AO VIVO';
         li.append(tag);
       }
       ul.append(li);
@@ -420,7 +420,7 @@ function initRoom(roomId) {
     grid.prepend(t.el);
 
     for (const p of peers.values()) addShareTo(p);
-    $('share').textContent = 'Stop sharing';
+    $('share').textContent = 'Parar de compartilhar';
     $('share').classList.add('live');
     renderPeers();
   }
@@ -438,7 +438,7 @@ function initRoom(roomId) {
       sendSignal(p.id, { kind: 'share-stopped' });
     }
     removeTile('local');
-    $('share').textContent = 'Share screen';
+    $('share').textContent = 'Compartilhar tela';
     $('share').classList.remove('live');
   }
 
@@ -553,7 +553,7 @@ function initRoom(roomId) {
     if (pair) {
       if (typeof pair.currentRoundTripTime === 'number') s.rtt = pair.currentRoundTripTime * 1000;
       const l = byId[pair.localCandidateId], r = byId[pair.remoteCandidateId];
-      if (l || r) s.path = (l && l.candidateType === 'relay') || (r && r.candidateType === 'relay') ? 'relay' : 'direct';
+      if (l || r) s.path = (l && l.candidateType === 'relay') || (r && r.candidateType === 'relay') ? 'relay' : 'direto';
     }
     p.stats = s;
   }
@@ -570,18 +570,18 @@ function initRoom(roomId) {
       const s = p.stats;
       t.stats.textContent = s.in
         ? `${Math.round(s.in.fps)} fps · ${fmtRes(s.in)} · ${fmtMbps(s.in.bps)} · ${fmtTail(s)}`
-        : 'connecting…';
+        : 'conectando…';
     }
     const lt = tiles.get('local');
     if (lt) {
       const active = [...peers.values()].filter((p) => p.stats.out);
       if (!active.length) {
-        lt.stats.textContent = peers.size ? 'sending…' : 'waiting for viewers';
+        lt.stats.textContent = peers.size ? 'enviando…' : 'aguardando espectadores';
       } else {
         const first = active[0].stats;
         const total = active.reduce((sum, p) => sum + p.stats.out.bps, 0);
         lt.stats.textContent =
-          `${Math.round(first.out.fps)} fps · ${fmtRes(first.out)} · ${fmtMbps(total)} up · ${active.length} viewer${active.length > 1 ? 's' : ''}`;
+          `${Math.round(first.out.fps)} fps · ${fmtRes(first.out)} · ${fmtMbps(total)} envio · ${active.length} espectador${active.length > 1 ? 'es' : ''}`;
       }
     }
   }

@@ -1,37 +1,37 @@
 <!doctype html>
-<html lang="en">
+<html lang="pt-BR">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>Screenshare</title>
+  <title>Ainda Estou Aqui Videos</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <main id="landing" hidden>
-    <h1>Screenshare</h1>
-    <p class="muted">Low-latency screen sharing for you and your friends.</p>
-    <button id="create" class="primary big">Create room</button>
+    <h1>Ainda Estou Aqui Videos</h1>
+    <p class="muted">Compartilhamento de tela com baixa latência para você e seus amigos.</p>
+    <button id="create" class="primary big">Criar sala</button>
   </main>
 
   <div id="room" hidden>
     <header>
-      <strong class="brand">Screenshare</strong>
-      <button id="copy">Copy link</button>
-      <input id="name" maxlength="24" placeholder="Your name" aria-label="Your name">
+      <strong class="brand">Ainda Estou Aqui Videos</strong>
+      <button id="copy">Copiar link</button>
+      <input id="name" maxlength="24" placeholder="Seu nome" aria-label="Seu nome">
       <span id="status" class="muted"></span>
     </header>
     <section id="controls">
-      <button id="share" class="primary">Share screen</button>
-      <label>Resolution
+      <button id="share" class="primary">Compartilhar tela</button>
+      <label>Resolução
         <select id="res">
           <option value="720p60">720p60</option>
           <option value="1080p60" selected>1080p60</option>
           <option value="1440p60">1440p60</option>
-          <option value="source">Source</option>
+          <option value="source">Original</option>
         </select>
       </label>
-      <label>Bitrate
+      <label>Taxa de bits
         <select id="bitrate">
           <option value="6">6 Mbps</option>
           <option value="12" selected>12 Mbps</option>
@@ -39,15 +39,15 @@
           <option value="30">30 Mbps</option>
         </select>
       </label>
-      <span id="viewonly" class="muted" hidden>Viewing only (screen capture not supported on this device)</span>
+      <span id="viewonly" class="muted" hidden>Apenas visualização (captura de tela não suportada neste dispositivo)</span>
     </section>
     <div id="layout">
       <aside>
-        <h2>In this room</h2>
+        <h2>Nesta sala</h2>
         <ul id="people"></ul>
       </aside>
       <section id="grid"></section>
-      <p id="empty" class="muted">Nobody is sharing yet.</p>
+      <p id="empty" class="muted">Ninguém está compartilhando ainda.</p>
     </div>
   </div>
 
