@@ -46,15 +46,29 @@ function initRoom(roomId) {
     try { localStorage.setItem('name', myName); } catch { /* ignore */ }
   }
   $('name').value = myName;
-  $('name').onchange = () => {
-    myName = $('name').value.trim().slice(0, 24) || myName;
+  function setMyName(value) {
+    myName = String(value).trim().slice(0, 24) || myName;
     $('name').value = myName;
     try { localStorage.setItem('name', myName); } catch { /* ignore */ }
     sendWs({ type: 'name', name: myName });
     const t = tiles.get('local');
     if (t) t.label.textContent = myName + ' (você)';
     renderPeers();
-  };
+  }
+  $('name').onchange = () => setMyName($('name').value);
+
+  // Ask for a name on join. The click also unlocks audio autoplay for remote tiles.
+  function askName() {
+    return new Promise((resolve) => {
+      const dlg = $('who');
+      const input = $('who-name');
+      input.value = /^(convidado|guest)-\d{4}$/.test(myName) ? '' : myName;
+      dlg.addEventListener('cancel', (e) => e.preventDefault()); // Esc can't skip it
+      dlg.addEventListener('close', () => { setMyName(input.value); resolve(); }, { once: true });
+      dlg.showModal();
+      input.focus();
+    });
+  }
 
   $('copy').onclick = async () => {
     try {
@@ -362,7 +376,7 @@ function initRoom(roomId) {
       if (sharing) {
         const tag = document.createElement('span');
         tag.className = 'tag';
-        tag.textContent = 'AO VIVO';
+        tag.textContent = 'AINDA ESTOU AQUI';
         li.append(tag);
       }
       ul.append(li);
@@ -395,6 +409,7 @@ function initRoom(roomId) {
           noiseSuppression: false,
           autoGainControl: false,
           suppressLocalAudioPlayback: false,
+          restrictOwnAudio: true, // keep other people's streams (played by this page) out of the capture
         },
         systemAudio: 'include',
         selfBrowserSurface: 'exclude',
@@ -412,6 +427,7 @@ function initRoom(roomId) {
     video.contentHint = 'motion';
     if (audio) audio.contentHint = 'music';
     video.addEventListener('ended', stopShare);
+    $('noaudio').hidden = !!audio;
 
     local = { stream, video, audio };
     const t = makeTile('local', myName, true);
@@ -438,6 +454,7 @@ function initRoom(roomId) {
       sendSignal(p.id, { kind: 'share-stopped' });
     }
     removeTile('local');
+    $('noaudio').hidden = true;
     $('share').textContent = 'Compartilhar tela';
     $('share').classList.remove('live');
   }
@@ -568,8 +585,10 @@ function initRoom(roomId) {
       const t = tiles.get(p.id);
       if (!t) continue;
       const s = p.stats;
+      const src = t.video.srcObject;
+      const audio = !src || !src.getAudioTracks().length ? 'sem áudio' : t.video.muted ? 'áudio mudo' : 'áudio';
       t.stats.textContent = s.in
-        ? `${Math.round(s.in.fps)} fps · ${fmtRes(s.in)} · ${fmtMbps(s.in.bps)} · ${fmtTail(s)}`
+        ? `${Math.round(s.in.fps)} fps · ${fmtRes(s.in)} · ${fmtMbps(s.in.bps)} · ${fmtTail(s)} · ${audio}`
         : 'conectando…';
     }
     const lt = tiles.get('local');
@@ -581,14 +600,14 @@ function initRoom(roomId) {
         const first = active[0].stats;
         const total = active.reduce((sum, p) => sum + p.stats.out.bps, 0);
         lt.stats.textContent =
-          `${Math.round(first.out.fps)} fps · ${fmtRes(first.out)} · ${fmtMbps(total)} envio · ${active.length} espectador${active.length > 1 ? 'es' : ''}`;
+          `${Math.round(first.out.fps)} fps · ${fmtRes(first.out)} · ${fmtMbps(total)} envio · ${active.length} espectador${active.length > 1 ? 'es' : ''} · ${local && local.audio ? 'com áudio' : 'sem áudio'}`;
       }
     }
   }
   setInterval(pollStats, 1000);
 
   renderPeers();
-  connect();
+  askName().then(connect);
 }
 
 // ---------- entry ----------

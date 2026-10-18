@@ -74,6 +74,19 @@ aside { background: var(--panel); border: 1px solid var(--line); border-radius: 
   background: #000c; font-size: 16px; padding: 10px 18px;
 }
 
+.warn { color: #ffb224; flex-basis: 100%; }
+
+#who {
+  background: var(--panel); color: var(--text);
+  border: 1px solid var(--line); border-radius: 12px; padding: 28px;
+  width: min(420px, calc(100% - 32px));
+}
+#who::backdrop { background: #000c; }
+#who form { display: flex; flex-direction: column; gap: 16px; }
+#who .who-title { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: .04em; text-align: center; }
+#who input { font-size: 16px; padding: 10px 12px; }
+#who button { font-size: 16px; padding: 10px; }
+
 @media (max-width: 720px) {
   #layout { grid-template-columns: 1fr; }
   #empty { position: static; }

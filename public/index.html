@@ -39,6 +39,7 @@
           <option value="30">30 Mbps</option>
         </select>
       </label>
+      <span id="noaudio" class="warn" hidden>Sem áudio! Para enviar o som do jogo, pare e compartilhe de novo escolhendo <b>Tela inteira</b> e marcando <b>Compartilhar áudio do sistema</b> (janelas não enviam áudio no Windows).</span>
       <span id="viewonly" class="muted" hidden>Apenas visualização (captura de tela não suportada neste dispositivo)</span>
     </section>
     <div id="layout">
@@ -50,6 +51,14 @@
       <p id="empty" class="muted">Ninguém está compartilhando ainda.</p>
     </div>
   </div>
+
+  <dialog id="who">
+    <form method="dialog">
+      <p class="who-title">QUEM AINDA ESTÁ AQUI?</p>
+      <input id="who-name" maxlength="24" required autocomplete="nickname" placeholder="Seu nome" aria-label="Seu nome">
+      <button class="primary">Entrar</button>
+    </form>
+  </dialog>
 
   <script src="/app.js" defer></script>
 </body>
