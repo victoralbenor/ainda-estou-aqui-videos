@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Screenshare</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main id="landing" hidden>
+    <h1>Screenshare</h1>
+    <p class="muted">Low-latency screen sharing for you and your friends.</p>
+    <button id="create" class="primary big">Create room</button>
+  </main>
+
+  <div id="room" hidden>
+    <header>
+      <strong class="brand">Screenshare</strong>
+      <button id="copy">Copy link</button>
+      <input id="name" maxlength="24" placeholder="Your name" aria-label="Your name">
+      <span id="status" class="muted"></span>
+    </header>
+    <section id="controls">
+      <button id="share" class="primary">Share screen</button>
+      <label>Resolution
+        <select id="res">
+          <option value="720p60">720p60</option>
+          <option value="1080p60" selected>1080p60</option>
+          <option value="1440p60">1440p60</option>
+          <option value="source">Source</option>
+        </select>
+      </label>
+      <label>Bitrate
+        <select id="bitrate">
+          <option value="6">6 Mbps</option>
+          <option value="12" selected>12 Mbps</option>
+          <option value="20">20 Mbps</option>
+          <option value="30">30 Mbps</option>
+        </select>
+      </label>
+      <span id="viewonly" class="muted" hidden>Viewing only (screen capture not supported on this device)</span>
+    </section>
+    <div id="layout">
+      <aside>
+        <h2>In this room</h2>
+        <ul id="people"></ul>
+      </aside>
+      <section id="grid"></section>
+      <p id="empty" class="muted">Nobody is sharing yet.</p>
+    </div>
+  </div>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>

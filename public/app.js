@@ -1,0 +1,597 @@
+'use strict';
+
+// Preferred video codec order (H264 usually gets hardware encoding on Windows).
+// rtx/red/ulpfec entries always go last.
+const CODEC_ORDER = ['video/H264', 'video/VP9', 'video/AV1', 'video/VP8'];
+
+const RESOLUTIONS = {
+  '720p60': { width: 1280, height: 720 },
+  '1080p60': { width: 1920, height: 1080 },
+  '1440p60': { width: 2560, height: 1440 },
+  source: null,
+};
+
+const $ = (id) => document.getElementById(id);
+const show = (id) => { $(id).hidden = false; };
+
+function randomId(bytes) {
+  const buf = crypto.getRandomValues(new Uint8Array(bytes));
+  return btoa(String.fromCharCode(...buf)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function initLanding() {
+  show('landing');
+  $('create').onclick = () => { location.href = '/r/' + randomId(16); }; // 16 bytes -> 22 chars
+}
+
+function initRoom(roomId) {
+  show('room');
+
+  const peers = new Map();   // peerId -> peer state
+  const tiles = new Map();   // peerId | 'local' -> tile
+  let ws = null;
+  let myId = null;
+  let retry = 0;
+  let iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
+  let local = null;          // { stream, video, audio } while sharing
+
+  const grid = $('grid');
+  const canShare = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+
+  // ---------- name ----------
+  let myName = '';
+  try { myName = localStorage.getItem('name') || ''; } catch { /* ignore */ }
+  if (!myName) {
+    myName = 'guest-' + String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+    try { localStorage.setItem('name', myName); } catch { /* ignore */ }
+  }
+  $('name').value = myName;
+  $('name').onchange = () => {
+    myName = $('name').value.trim().slice(0, 24) || myName;
+    $('name').value = myName;
+    try { localStorage.setItem('name', myName); } catch { /* ignore */ }
+    sendWs({ type: 'name', name: myName });
+    const t = tiles.get('local');
+    if (t) t.label.textContent = myName + ' (you)';
+    renderPeers();
+  };
+
+  $('copy').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      $('copy').textContent = 'Copied!';
+    } catch {
+      prompt('Copy this link:', location.href);
+    }
+    setTimeout(() => { $('copy').textContent = 'Copy link'; }, 1500);
+  };
+
+  if (!canShare) {
+    $('share').hidden = true;
+    $('res').parentElement.hidden = true;
+    $('bitrate').parentElement.hidden = true;
+    show('viewonly');
+  }
+
+  // ---------- signaling ----------
+  function sendWs(msg) {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+  }
+  const sendSignal = (to, data) => sendWs({ type: 'signal', to, data });
+
+  async function connect() {
+    setStatus('Connecting…');
+    try {
+      const cfg = await (await fetch('/config')).json();
+      if (cfg.iceServers && cfg.iceServers.length) iceServers = cfg.iceServers;
+    } catch { /* keep default STUN */ }
+
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const sock = new WebSocket(`${proto}://${location.host}/ws?room=${roomId}&name=${encodeURIComponent(myName)}`);
+    ws = sock;
+    sock.onmessage = (e) => {
+      let msg;
+      try { msg = JSON.parse(e.data); } catch { return; }
+      onMessage(msg);
+    };
+    sock.onclose = (ev) => {
+      if (ws !== sock) return;
+      teardown();
+      if (ev.code === 4000 || ev.code === 4001) {
+        setStatus(ev.code === 4001 ? 'Room is full.' : 'Invalid room link.');
+        return;
+      }
+      const delay = Math.min(500 * 2 ** retry++, 8000);
+      setStatus('Disconnected, retrying…');
+      setTimeout(connect, delay);
+    };
+  }
+
+  function onMessage(msg) {
+    switch (msg.type) {
+      case 'welcome':
+        myId = msg.id;
+        retry = 0;
+        setStatus('');
+        for (const p of msg.peers) createPeer(p.id, p.name);
+        renderPeers();
+        break;
+      case 'peer-joined':
+        createPeer(msg.id, msg.name);
+        renderPeers();
+        break;
+      case 'peer-left':
+        closePeer(msg.id);
+        break;
+      case 'name': {
+        const p = peers.get(msg.id);
+        if (p) {
+          p.name = msg.name;
+          const t = tiles.get(p.id);
+          if (t) t.label.textContent = p.name;
+          renderPeers();
+        }
+        break;
+      }
+      case 'signal':
+        handleSignal(msg.from, msg.data);
+        break;
+    }
+  }
+
+  // Close all connections (ws dropped); local share survives and is re-added on rejoin.
+  function teardown() {
+    for (const id of [...peers.keys()]) closePeer(id);
+    myId = null;
+    renderPeers();
+  }
+
+  // ---------- peer connections (perfect negotiation) ----------
+  function createPeer(id, name) {
+    if (peers.has(id)) closePeer(id);
+    const pc = new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle' });
+    const p = {
+      id, name, pc,
+      polite: myId < id,
+      makingOffer: false,
+      ignoreOffer: false,
+      settingRemoteAnswer: false,
+      queue: Promise.resolve(),
+      senders: [],
+      sharing: false,
+      prev: {},
+      stats: {},
+    };
+    peers.set(id, p);
+
+    pc.onicecandidate = ({ candidate }) => {
+      if (candidate) sendSignal(id, { candidate });
+    };
+    pc.onnegotiationneeded = async () => {
+      try {
+        p.makingOffer = true;
+        await pc.setLocalDescription();
+        sendSignal(id, { description: pc.localDescription });
+      } catch (e) {
+        console.warn('negotiation failed', e);
+      } finally {
+        p.makingOffer = false;
+      }
+    };
+    pc.onsignalingstatechange = () => {
+      if (pc.signalingState === 'stable') p.senders.forEach(tuneSender);
+    };
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === 'failed') pc.restartIce();
+    };
+    pc.ontrack = (e) => onRemoteTrack(p, e);
+
+    if (local) addShareTo(p);
+    return p;
+  }
+
+  function closePeer(id) {
+    const p = peers.get(id);
+    if (!p) return;
+    peers.delete(id);
+    p.pc.onicecandidate = p.pc.onnegotiationneeded = p.pc.ontrack = p.pc.onsignalingstatechange = null;
+    p.pc.close();
+    removeTile(id);
+    renderPeers();
+  }
+
+  function handleSignal(from, data) {
+    const p = peers.get(from);
+    if (!p || !data) return;
+    // Serialize per-peer so SDP/ICE handling can't interleave.
+    p.queue = p.queue.then(() => processSignal(p, data)).catch((e) => console.warn('signal error', e));
+  }
+
+  async function processSignal(p, data) {
+    const pc = p.pc;
+    if (data.kind === 'share-stopped') {
+      removeTile(p.id);
+      return;
+    }
+    if (data.description) {
+      const desc = data.description;
+      const readyForOffer = !p.makingOffer && (pc.signalingState === 'stable' || p.settingRemoteAnswer);
+      const collision = desc.type === 'offer' && !readyForOffer;
+      p.ignoreOffer = !p.polite && collision;
+      if (p.ignoreOffer) return;
+      p.settingRemoteAnswer = desc.type === 'answer';
+      await pc.setRemoteDescription(desc); // implicit rollback for the polite peer
+      p.settingRemoteAnswer = false;
+      if (desc.type === 'offer') {
+        await pc.setLocalDescription();
+        sendSignal(p.id, { description: pc.localDescription });
+      }
+    } else if (data.candidate) {
+      try {
+        await pc.addIceCandidate(data.candidate);
+      } catch (e) {
+        if (!p.ignoreOffer) throw e;
+      }
+    }
+  }
+
+  // ---------- receiving ----------
+  function onRemoteTrack(p, { track, receiver, streams }) {
+    // Lowest-latency playout.
+    try {
+      if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0;
+      else if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0;
+    } catch { /* unsupported value */ }
+
+    if (track.kind === 'video') p.videoTrackId = track.id; // so stats skip stale m-lines
+    const stream = streams[0] || new MediaStream([track]);
+    let t = tiles.get(p.id);
+    if (!t) {
+      t = makeTile(p.id, p.name, false);
+      tiles.set(p.id, t);
+      grid.append(t.el);
+    }
+    if (t.video.srcObject !== stream) {
+      t.video.srcObject = stream;
+      stream.onremovetrack = () => {
+        if (!stream.getVideoTracks().length && t.video.srcObject === stream) removeTile(p.id);
+      };
+      tryPlay(t);
+    }
+    p.sharing = true;
+    renderPeers();
+  }
+
+  async function tryPlay(t) {
+    try {
+      await t.video.play();
+    } catch {
+      // Autoplay policy blocked audio: play muted and ask for a click.
+      t.video.muted = true;
+      t.video.play().catch(() => {});
+      t.enable.hidden = false;
+    }
+  }
+
+  // ---------- tiles ----------
+  function makeTile(key, name, isLocal) {
+    const el = document.createElement('div');
+    el.className = 'tile';
+    const video = document.createElement('video');
+    video.autoplay = true;
+    video.playsInline = true;
+    video.muted = isLocal;
+    el.append(video);
+
+    const info = document.createElement('div');
+    info.className = 'info';
+    const label = document.createElement('span');
+    label.className = 'label';
+    label.textContent = isLocal ? name + ' (you)' : name;
+    const stats = document.createElement('span');
+    stats.className = 'stats';
+    info.append(label, stats);
+    el.append(info);
+
+    const t = { key, el, video, label, stats, userMuted: false };
+
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    if (!isLocal) {
+      const mute = document.createElement('button');
+      mute.textContent = 'Mute';
+      mute.onclick = () => {
+        t.userMuted = !t.userMuted;
+        video.muted = t.userMuted;
+        mute.textContent = t.userMuted ? 'Unmute' : 'Mute';
+      };
+      const vol = document.createElement('input');
+      vol.type = 'range';
+      vol.min = 0; vol.max = 1; vol.step = 0.01; vol.value = 1;
+      vol.setAttribute('aria-label', 'Volume');
+      vol.oninput = () => { video.volume = Number(vol.value); };
+      bar.append(mute, vol);
+
+      const enable = document.createElement('button');
+      enable.className = 'enable-audio';
+      enable.textContent = 'Click to enable audio';
+      enable.hidden = true;
+      enable.onclick = () => {
+        video.muted = t.userMuted;
+        video.play().catch(() => {});
+        enable.hidden = true;
+      };
+      el.append(enable);
+      t.enable = enable;
+    }
+    const spacer = document.createElement('span');
+    spacer.className = 'grow';
+    const fs = document.createElement('button');
+    fs.textContent = 'Fullscreen';
+    fs.onclick = () => toggleFullscreen(el);
+    bar.append(spacer, fs);
+    el.append(bar);
+    video.ondblclick = () => toggleFullscreen(el);
+
+    return t;
+  }
+
+  function toggleFullscreen(el) {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+  }
+
+  function removeTile(key) {
+    const p = peers.get(key);
+    if (p) p.sharing = false;
+    const t = tiles.get(key);
+    if (t) {
+      t.video.srcObject = null;
+      t.el.remove();
+      tiles.delete(key);
+    }
+    renderPeers();
+  }
+
+  function renderPeers() {
+    const ul = $('people');
+    ul.textContent = '';
+    const add = (name, sharing, you) => {
+      const li = document.createElement('li');
+      li.textContent = name + (you ? ' (you)' : '');
+      if (sharing) {
+        const tag = document.createElement('span');
+        tag.className = 'tag';
+        tag.textContent = 'LIVE';
+        li.append(tag);
+      }
+      ul.append(li);
+    };
+    add(myName, !!local, true);
+    for (const p of peers.values()) add(p.name, p.sharing, false);
+    $('empty').hidden = tiles.size > 0;
+  }
+
+  function setStatus(text) { $('status').textContent = text; }
+
+  // ---------- sharing ----------
+  const qualityRes = () => RESOLUTIONS[$('res').value];
+  const qualityBps = () => Number($('bitrate').value) * 1e6;
+
+  function videoConstraints() {
+    const c = { frameRate: { ideal: 60, max: 60 } };
+    const res = qualityRes();
+    if (res) { c.width = { ideal: res.width }; c.height = { ideal: res.height }; }
+    return c;
+  }
+
+  async function startShare() {
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: videoConstraints(),
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          suppressLocalAudioPlayback: false,
+        },
+        systemAudio: 'include',
+        selfBrowserSurface: 'exclude',
+        surfaceSwitching: 'include',
+      });
+    } catch (e) {
+      if (e.name === 'NotAllowedError' || e.name === 'AbortError') return; // user cancelled
+      try {
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      } catch { return; }
+    }
+    const video = stream.getVideoTracks()[0];
+    const audio = stream.getAudioTracks()[0] || null;
+    if (!video) { stream.getTracks().forEach((t) => t.stop()); return; }
+    video.contentHint = 'motion';
+    if (audio) audio.contentHint = 'music';
+    video.addEventListener('ended', stopShare);
+
+    local = { stream, video, audio };
+    const t = makeTile('local', myName, true);
+    t.video.srcObject = stream;
+    tiles.set('local', t);
+    grid.prepend(t.el);
+
+    for (const p of peers.values()) addShareTo(p);
+    $('share').textContent = 'Stop sharing';
+    $('share').classList.add('live');
+    renderPeers();
+  }
+
+  function stopShare() {
+    if (!local) return;
+    const { stream } = local;
+    local = null;
+    stream.getTracks().forEach((t) => t.stop());
+    for (const p of peers.values()) {
+      for (const s of p.senders) {
+        try { p.pc.removeTrack(s); } catch { /* connection closed */ }
+      }
+      p.senders = [];
+      sendSignal(p.id, { kind: 'share-stopped' });
+    }
+    removeTile('local');
+    $('share').textContent = 'Share screen';
+    $('share').classList.remove('live');
+  }
+
+  $('share').onclick = () => (local ? stopShare() : startShare());
+
+  function addShareTo(p) {
+    for (const track of local.stream.getTracks()) {
+      const tr = p.pc.addTransceiver(track, { direction: 'sendonly', streams: [local.stream] });
+      if (track.kind === 'video') preferCodecs(tr);
+      p.senders.push(tr.sender);
+    }
+  }
+
+  function preferCodecs(transceiver) {
+    try {
+      if (!transceiver.setCodecPreferences || !RTCRtpSender.getCapabilities) return;
+      const codecs = RTCRtpSender.getCapabilities('video').codecs;
+      const rank = (c) => {
+        const mime = c.mimeType;
+        const i = CODEC_ORDER.findIndex((m) => m.toLowerCase() === mime.toLowerCase());
+        if (i >= 0) {
+          const pm1 = /packetization-mode=1/.test(c.sdpFmtpLine || '');
+          return i + (mime.toLowerCase() === 'video/h264' && !pm1 ? 0.5 : 0);
+        }
+        if (/rtx|red|ulpfec|flexfec/i.test(mime)) return 100;
+        return 50;
+      };
+      transceiver.setCodecPreferences([...codecs].sort((a, b) => rank(a) - rank(b)));
+    } catch (e) {
+      console.warn('setCodecPreferences failed', e);
+    }
+  }
+
+  async function tuneSender(sender) {
+    if (!sender.track || sender.track.kind !== 'video') return;
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+      const enc = params.encodings[0];
+      enc.maxBitrate = qualityBps();
+      enc.maxFramerate = 60;
+      enc.priority = 'high';
+      enc.networkPriority = 'high';
+      params.degradationPreference = 'maintain-framerate';
+      await sender.setParameters(params);
+    } catch (e) {
+      // Retry with the essentials only, in case a field is unsupported.
+      try {
+        const params = sender.getParameters();
+        if (params.encodings && params.encodings.length) {
+          params.encodings[0].maxBitrate = qualityBps();
+          await sender.setParameters(params);
+        }
+      } catch (e2) {
+        console.warn('setParameters failed', e2);
+      }
+    }
+  }
+
+  async function applyQuality() {
+    if (!local) return;
+    try { await local.video.applyConstraints(videoConstraints()); } catch (e) { console.warn('applyConstraints', e); }
+    for (const p of peers.values()) p.senders.forEach(tuneSender);
+  }
+  $('res').onchange = applyQuality;
+  $('bitrate').onchange = applyQuality;
+
+  // ---------- stats ----------
+  async function collect(p) {
+    const report = await p.pc.getStats();
+    const byId = {};
+    let inb = null, outb = null, pair = null;
+    report.forEach((r) => { byId[r.id] = r; });
+    // Each share/stop cycle leaves old RTP entries behind; pick the ones for the current tracks.
+    report.forEach((r) => {
+      const kind = r.kind || r.mediaType;
+      if (kind !== 'video') return;
+      if (r.type === 'inbound-rtp' && (!inb || r.trackIdentifier === p.videoTrackId)) inb = r;
+      else if (r.type === 'outbound-rtp') {
+        const src = byId[r.mediaSourceId];
+        if (!outb || (local && src && src.trackIdentifier === local.video.id)) outb = r;
+      }
+    });
+    report.forEach((r) => {
+      if (r.type === 'transport' && r.selectedCandidatePairId) pair = byId[r.selectedCandidatePairId];
+    });
+    if (!pair) {
+      report.forEach((r) => {
+        if (r.type === 'candidate-pair' && r.state === 'succeeded' && (r.selected || r.nominated)) pair = r;
+      });
+    }
+
+    const s = { in: null, out: null, rtt: null, path: null };
+    const rate = (bytes, ts, prevBytes, prevTs) =>
+      prevTs && ts > prevTs ? Math.max(0, ((bytes - prevBytes) * 8) / ((ts - prevTs) / 1000)) : 0;
+    if (inb) {
+      s.in = {
+        fps: inb.framesPerSecond || 0,
+        w: inb.frameWidth, h: inb.frameHeight,
+        bps: rate(inb.bytesReceived, inb.timestamp, p.prev.inBytes, p.prev.inTs),
+      };
+      p.prev.inBytes = inb.bytesReceived; p.prev.inTs = inb.timestamp;
+    } else { p.prev.inTs = 0; }
+    if (outb) {
+      s.out = {
+        fps: outb.framesPerSecond || 0,
+        w: outb.frameWidth, h: outb.frameHeight,
+        bps: rate(outb.bytesSent, outb.timestamp, p.prev.outBytes, p.prev.outTs),
+      };
+      p.prev.outBytes = outb.bytesSent; p.prev.outTs = outb.timestamp;
+    } else { p.prev.outTs = 0; }
+    if (pair) {
+      if (typeof pair.currentRoundTripTime === 'number') s.rtt = pair.currentRoundTripTime * 1000;
+      const l = byId[pair.localCandidateId], r = byId[pair.remoteCandidateId];
+      if (l || r) s.path = (l && l.candidateType === 'relay') || (r && r.candidateType === 'relay') ? 'relay' : 'direct';
+    }
+    p.stats = s;
+  }
+
+  const fmtRes = (o) => (o.w ? `${o.w}×${o.h}` : '–');
+  const fmtMbps = (bps) => (bps / 1e6).toFixed(1) + ' Mbps';
+  const fmtTail = (s) => `RTT ${s.rtt == null ? '–' : Math.round(s.rtt) + ' ms'} · ${s.path || '…'}`;
+
+  async function pollStats() {
+    await Promise.all([...peers.values()].map((p) => collect(p).catch(() => {})));
+    for (const p of peers.values()) {
+      const t = tiles.get(p.id);
+      if (!t) continue;
+      const s = p.stats;
+      t.stats.textContent = s.in
+        ? `${Math.round(s.in.fps)} fps · ${fmtRes(s.in)} · ${fmtMbps(s.in.bps)} · ${fmtTail(s)}`
+        : 'connecting…';
+    }
+    const lt = tiles.get('local');
+    if (lt) {
+      const active = [...peers.values()].filter((p) => p.stats.out);
+      if (!active.length) {
+        lt.stats.textContent = peers.size ? 'sending…' : 'waiting for viewers';
+      } else {
+        const first = active[0].stats;
+        const total = active.reduce((sum, p) => sum + p.stats.out.bps, 0);
+        lt.stats.textContent =
+          `${Math.round(first.out.fps)} fps · ${fmtRes(first.out)} · ${fmtMbps(total)} up · ${active.length} viewer${active.length > 1 ? 's' : ''}`;
+      }
+    }
+  }
+  setInterval(pollStats, 1000);
+
+  renderPeers();
+  connect();
+}
+
+// ---------- entry ----------
+const roomMatch = location.pathname.match(/^\/r\/([A-Za-z0-9_-]{16,64})\/?$/);
+if (roomMatch) initRoom(roomMatch[1]);
+else initLanding();
