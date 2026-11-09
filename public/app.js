@@ -548,9 +548,66 @@ function initRoom(roomId) {
     return c;
   }
 
-  async function startShare() {
+  // Desktop client: own picker -> video via getDisplayMedia (main-process handler) ->
+  // audio from system loopback, one specific process (PCM bridge), or none.
+  async function acquireDesktop() {
+    await desktopReady;
+    const ui = window.aeaDesktopUI;
+    if (!ui) return null;
+    const choice = await ui.pick();
+    if (!choice) return null;
+    const ok = await window.aeaDesktop.select({
+      sourceId: choice.sourceId,
+      audio: choice.audio === 'loopback' ? 'loopback' : 'none',
+    });
+    if (!ok) return null;
     let stream;
     try {
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: videoConstraints(), audio: choice.audio === 'loopback' });
+    } catch (e) {
+      if (e.name === 'NotAllowedError' || e.name === 'AbortError') return null;
+      try {
+        await window.aeaDesktop.select({ sourceId: choice.sourceId, audio: 'none' });
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      } catch { return null; }
+    }
+    let procAudio = null;
+    let audioNote = null;
+    if (choice.audio === 'process') {
+      try {
+        procAudio = await ui.createProcessAudio(choice.pid, () => {
+          if (local && local.procAudio === procAudio) {
+            setNoAudio('O áudio do aplicativo parou (ele foi fechado?). Pare e compartilhe de novo.');
+          }
+        });
+        stream.addTrack(procAudio.track);
+      } catch (e) {
+        procAudio = null;
+        audioNote = 'Não foi possível capturar o áudio do aplicativo' + (e && e.message ? ' (' + e.message + ')' : '') + '. Pare e compartilhe de novo.';
+      }
+    }
+    return { stream, procAudio, audioNote };
+  }
+
+  const NOAUDIO_DEFAULT = $('noaudio').innerHTML;
+  const NOAUDIO_DESKTOP = 'Sem áudio! Pare e compartilhe de novo escolhendo <b>Áudio do sistema inteiro</b> ou <b>Áudio de um aplicativo</b> no seletor.';
+  function setNoAudio(text, html) {
+    const el = $('noaudio');
+    if (html) el.innerHTML = html;
+    else if (text) el.textContent = text;
+    else el.innerHTML = NOAUDIO_DEFAULT;
+    el.hidden = false;
+  }
+
+  async function startShare() {
+    let stream;
+    let procAudio = null;
+    let audioNote = null;
+    if (window.aeaDesktop) {
+      const r = await acquireDesktop();
+      if (!r) return;
+      ({ stream, procAudio, audioNote } = r);
+    } else try {
       stream = await navigator.mediaDevices.getDisplayMedia({
         video: videoConstraints(),
         audio: {
@@ -572,13 +629,19 @@ function initRoom(roomId) {
     }
     const video = stream.getVideoTracks()[0];
     const audio = stream.getAudioTracks()[0] || null;
-    if (!video) { stream.getTracks().forEach((t) => t.stop()); return; }
+    if (!video) {
+      stream.getTracks().forEach((t) => t.stop());
+      if (procAudio) procAudio.stop();
+      return;
+    }
     video.contentHint = 'motion';
     if (audio) audio.contentHint = 'music';
     video.addEventListener('ended', stopShare);
-    $('noaudio').hidden = !!audio;
+    if (audio) $('noaudio').hidden = true;
+    else if (window.aeaDesktop) audioNote ? setNoAudio(audioNote) : setNoAudio(null, NOAUDIO_DESKTOP);
+    else setNoAudio();
 
-    local = { stream, video, audio };
+    local = { stream, video, audio, procAudio };
     const t = makeTile('local', myName, true);
     t.video.srcObject = stream;
     tiles.set('local', t);
@@ -591,9 +654,10 @@ function initRoom(roomId) {
 
   function stopShare() {
     if (!local) return;
-    const { stream } = local;
+    const { stream, procAudio } = local;
     local = null;
     stream.getTracks().forEach((t) => t.stop());
+    if (procAudio) procAudio.stop(); // also stops the native helper
     for (const p of peers.values()) {
       for (const s of p.senders) {
         try { p.pc.removeTrack(s); } catch { /* connection closed */ }
@@ -756,6 +820,20 @@ function initRoom(roomId) {
 
   renderPeers();
   askName().then(connect);
+}
+
+// ---------- desktop client ----------
+// window.aeaDesktop is only injected by the Electron preload; browsers are unaffected.
+let desktopReady = null;
+if (window.aeaDesktop) {
+  document.querySelectorAll('#download-windows, .download-windows-link').forEach((a) => { a.hidden = true; });
+  desktopReady = new Promise((resolve) => {
+    const sc = document.createElement('script');
+    sc.src = '/desktop.js';
+    sc.onload = resolve;
+    sc.onerror = resolve; // startShare simply does nothing if the picker is missing
+    document.head.append(sc);
+  });
 }
 
 // ---------- entry ----------

@@ -1,0 +1,40 @@
+{
+  "name": "ainda-estou-aqui-desktop",
+  "productName": "Ainda Estou Aqui Videos",
+  "version": "1.0.0",
+  "description": "Windows desktop client for Ainda Estou Aqui Videos with per-application audio sharing",
+  "private": true,
+  "main": "src/main.js",
+  "author": "Victor Albenor",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "helper": "dotnet publish audio-helper/audio-helper.csproj -c Release -o bin",
+    "dist": "npm run helper && electron-builder --win nsis --x64 --publish never",
+    "dist:dir": "npm run helper && electron-builder --win dir --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.2.3",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.victoralbenor.aindaestouaquivideos",
+    "productName": "Ainda Estou Aqui Videos",
+    "artifactName": "AindaEstouAqui-Setup.exe",
+    "directories": { "output": "dist" },
+    "files": ["src/**/*", "package.json"],
+    "extraResources": [
+      { "from": "bin/audio-helper.exe", "to": "audio-helper.exe" }
+    ],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "AindaEstouAqui-Setup.exe",
+      "shortcutName": "Ainda Estou Aqui Videos"
+    }
+  }
+}
