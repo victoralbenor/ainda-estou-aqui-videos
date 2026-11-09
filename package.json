@@ -1,15 +1,27 @@
 {
   "name": "ainda-estou-aqui-videos",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node server.js"
+    "build": "node tools/build.js",
+    "start": "node --env-file-if-exists=.env server.js",
+    "test": "node --test test/*.test.js",
+    "test:integration": "node --test test/integration/*.test.js",
+    "test:browser": "playwright test",
+    "benchmark:prepare": "node tools/benchmark/cli.js prepare",
+    "benchmark:run": "node tools/benchmark/cli.js run",
+    "benchmark:report": "node tools/benchmark/cli.js report"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
-    "ws": "^8.18.0"
+    "livekit-client": "2.23.0",
+    "livekit-server-sdk": "2.19.2"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.1",
+    "esbuild": "0.25.12"
   }
 }

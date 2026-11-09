@@ -1,0 +1,31 @@
+x-runtime: &runtime
+  restart: unless-stopped
+  network_mode: host
+  stop_grace_period: 30s
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: '3'}
+services:
+  app:
+    <<: *runtime
+    build: {context: ..}
+    image: ainda-estou-aqui-videos:2.0.0
+    env_file: ./generated/app.env
+    read_only: true
+    tmpfs: [/tmp]
+    depends_on: [livekit]
+  livekit:
+    <<: *runtime
+    image: livekit/livekit-server:v1.13.7
+    command: [--config, /etc/livekit.yaml]
+    volumes: [./generated/livekit.yaml:/etc/livekit.yaml:ro]
+  proxy:
+    <<: *runtime
+    build: {context: ./proxy}
+    image: ainda-estou-aqui-caddy:2.11.4-l4-1da0f2bd
+    command: [run, --config, /etc/caddy/caddy.json]
+    volumes:
+      - ./generated/caddy.json:/etc/caddy/caddy.json:ro
+      - certificates:/data
+volumes:
+  certificates:

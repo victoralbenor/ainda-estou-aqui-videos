@@ -1,67 +1,34 @@
 # Ainda Estou Aqui Videos
 
-Browser-based screen sharing for a small group (2 to 5 friends), tuned for games. Video goes directly between browsers (WebRTC, peer-to-peer), so there is no account, no chat, and no voice call. Settings aim for smooth 60 fps, high bitrate, hardware H.264 encoding, and low-latency playback.
+Compartilhamento de tela em salas anônimas com até dez participantes, usando um SFU LiveKit auto-hospedado. Cada navegador publica uma tela e pode receber as outras nove. Interface em português, áudio de tela opcional, volume individual, grade, destaque, lado a lado, foco e tela cheia.
 
-**Access control:** the secret room link (`/r/<id>`) is the only lock. Anyone with the link can join, so share it only with your friends and do not post it publicly.
+O navegador captura e codifica; LiveKit encaminha mídia codificada sem transcodificação, mixagem ou gravação. A criptografia de transporte termina no SFU: o operador do servidor faz parte da fronteira de confiança. A posse do link permite entrar; não há contas e o link pode ser repassado.
 
-## Using it
+Perfis iniciais: Equilibrado até 1080p30, Texto até 1080p15 e Movimento até 720p60, todos com teto de vídeo de 4 Mbps. O teto não é uma taxa mínima. Áudio pode adicionar até 128 kbps. O navegador e a fonte escolhida determinam a captura real. Pare e compartilhe novamente para mudar o perfil. Captura e áudio do sistema variam por navegador, SO e superfície; nunca reproduzimos o áudio local capturado.
 
-1. Open the site and click **Create room**.
-2. Copy the link and send it to your friends.
-3. Click **Share screen**.
+## Desenvolvimento local
 
-Use **Chrome or Edge**. Firefox cannot share system audio.
+Node 22.22.1 e npm; Docker Compose em Linux para o SFU. Estes endereços e credenciais são exclusivos para desenvolvimento na mesma máquina:
 
-**To share game audio on Windows:** when the picker opens, choose **Entire screen** and tick **Share system audio**. You can also pick a browser tab and tick **Share tab audio**. Window capture has no audio.
+```sh
+npm ci
+cp .env.example .env
+npm run build
+docker compose -f compose.dev.yaml up -d livekit
+npm start
+```
 
-**Mobile devices can only watch**, not share.
+Abra `http://localhost:3000`, crie a sala e copie seu link. Capture funciona em localhost; outros dispositivos precisam de HTTPS válido e candidatos SFU alcançáveis. A configuração de loopback não serve para uma rede física.
 
-**Tip:** run games in *borderless windowed* mode. Exclusive fullscreen can capture as black or stutter.
+```sh
+npm test
+npm run test:integration
+npx playwright install --with-deps chromium
+npm run test:browser
+```
 
-## Quality and bandwidth
+Os testes de integração e navegador exigem o SFU local acima. As fixtures sintéticas pertencem somente aos testes. Elas não validam o seletor real de captura, áudio do sistema, aceleração GPU ou capacidade em dez dispositivos.
 
-The sharer uploads one stream per viewer, so the upload needed is about:
+Em uma representação a 4 Mbps, o modelo de carga é aproximadamente 4 Mbps de upload e 36 Mbps de download por participante; 40 Mbps de entrada e 360 Mbps de saída no SFU, antes de áudio, reparos e overhead. Não é capacidade medida. A adaptação e o simulcast permanecem desativados até a validação da qualidade base.
 
-> bitrate x viewers, for example 12 Mbps x 3 viewers = 36 Mbps
-
-If the stream stutters, lower the quality preset. Each viewer's tile shows fps, bitrate, round-trip time (RTT), and whether the connection is **direct** or **relay** (relay means traffic goes through a TURN server).
-
-## Run it locally
-
-1. Install Node.js 20 or newer.
-2. In this folder, run:
-   ```
-   npm install
-   npm start
-   ```
-3. Open http://localhost:3000
-
-Screen capture works on localhost without HTTPS.
-
-## Deploy on Render (free)
-
-1. Push this folder to a GitHub repository.
-2. In Render, choose **New > Blueprint** and select the repository. Render reads `render.yaml` automatically.
-3. Wait for the deploy to finish, then open the service URL.
-
-Notes:
-- The free tier sleeps after about 15 minutes of inactivity. The first visit after that takes about 30 to 60 seconds to wake up.
-- **Alternative:** Fly.io. Run `fly launch` in the folder; it detects Node. Use internal port 3000, or set the `PORT` environment variable.
-
-## TURN servers (optional)
-
-Only needed if a friend sees a black tile or never connects. This usually happens on strict networks, mobile data, or corporate Wi-Fi.
-
-1. Get free TURN credentials, for example from Metered.ca (free "Open Relay" tier) or Cloudflare Calls TURN.
-2. In the Render dashboard, open the service's **Environment** settings and set:
-   - `TURN_URLS`: comma-separated list, for example `turn:host:3478,turns:host:443?transport=tcp`
-   - `TURN_USERNAME`
-   - `TURN_CREDENTIAL`
-3. Redeploy or restart the service.
-
-Relayed traffic adds latency and counts against your TURN provider's quota.
-
-## Limits
-
-- The design is a **mesh**: every viewer connects directly to the sharer. This works well for up to about 5 people.
-- Larger groups need a media server (an SFU), which this project does not include.
+Veja [implantação e rollback](docs/DEPLOYMENT.md), [resultados e limitações](docs/VALIDATION.md) e [procedimentos de benchmark](docs/BENCHMARK_RUNBOOK.md). Nenhuma implantação ou mudança de DNS é realizada pelo build.

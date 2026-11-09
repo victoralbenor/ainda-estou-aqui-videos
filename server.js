@@ -1,136 +1,57 @@
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, access } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomBytes } from 'node:crypto';
-import { WebSocketServer } from 'ws';
-
-const PORT = process.env.PORT || 3000;
-const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
-const ROOM_RE = /^[A-Za-z0-9_-]{16,64}$/;
-const MAX_PEERS = 8;
-
-const TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.ico': 'image/x-icon',
-};
-
-function iceConfig() {
-  const iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
-  const { TURN_URLS, TURN_USERNAME, TURN_CREDENTIAL } = process.env;
-  if (TURN_URLS && TURN_USERNAME && TURN_CREDENTIAL) {
-    iceServers.push({
-      urls: TURN_URLS.split(',').map((s) => s.trim()).filter(Boolean),
-      username: TURN_USERNAME,
-      credential: TURN_CREDENTIAL,
-    });
+import { RoomServiceClient } from 'livekit-server-sdk';
+import { loadConfig } from './lib/config.js';
+import { ApiError, issueJoin, readBody, rateLimiter } from './lib/join.js';
+const PUBLIC_DIR = fileURLToPath(new URL('./public/', import.meta.url));
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+export function createApp(config, { service, limiter = rateLimiter(), publicDir = PUBLIC_DIR } = {}) {
+  service ||= new RoomServiceClient(config.internal, config.key, config.secret, { requestTimeout: 3 });
+  let cached = { until: 0, ok: false }; let pending;
+  async function ready() {
+    if (Date.now() < cached.until) return cached.ok;
+    pending ||= (async () => {
+      try {
+        await access(path.join(publicDir, 'assets/app.js'));
+        await service.listRooms(); // SDK requestTimeout bounds this check to three seconds.
+        cached = { ok: true, until: Date.now() + 5000 };
+      } catch { cached = { ok: false, until: Date.now() + 5000 }; }
+      return cached.ok;
+    })().finally(() => { pending = null; });
+    return pending;
   }
-  return { iceServers };
-}
-
-async function sendFile(res, file) {
-  try {
-    const data = await readFile(file);
-    res.writeHead(200, {
-      'Content-Type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream',
-      'Cache-Control': 'no-cache',
-    });
-    res.end(data);
-  } catch {
-    res.writeHead(404, { 'Content-Type': 'text/plain' });
-    res.end('Not found');
-  }
-}
-
-const server = http.createServer((req, res) => {
-  let pathname;
-  try {
-    pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
-  } catch {
-    res.writeHead(400);
-    return res.end('Bad request');
-  }
-  if (pathname === '/config') {
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    return res.end(JSON.stringify(iceConfig()));
-  }
-  if (pathname === '/' || pathname.startsWith('/r/')) {
-    return sendFile(res, path.join(PUBLIC_DIR, 'index.html'));
-  }
-  const file = path.normalize(path.join(PUBLIC_DIR, pathname));
-  if (!file.startsWith(PUBLIC_DIR + path.sep)) {
-    res.writeHead(403);
-    return res.end('Forbidden');
-  }
-  sendFile(res, file);
-});
-
-// rooms: Map<roomId, Map<peerId, ws>>
-const rooms = new Map();
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 256 * 1024 });
-
-const cleanName = (n) => String(n ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 32) || 'guest';
-
-function broadcast(room, msg, exceptId) {
-  const data = JSON.stringify(msg);
-  for (const [id, peer] of room) {
-    if (id !== exceptId && peer.readyState === 1) peer.send(data);
-  }
-}
-
-wss.on('connection', (ws, req) => {
-  const params = new URL(req.url, 'http://localhost').searchParams;
-  const roomId = params.get('room') || '';
-  if (!ROOM_RE.test(roomId)) return ws.close(4000, 'bad room');
-
-  let room = rooms.get(roomId);
-  if (!room) rooms.set(roomId, (room = new Map()));
-  if (room.size >= MAX_PEERS) return ws.close(4001, 'room full');
-
-  const id = randomBytes(6).toString('hex');
-  ws.name = cleanName(params.get('name'));
-  ws.isAlive = true;
-  ws.on('pong', () => (ws.isAlive = true));
-
-  const others = [...room].map(([pid, p]) => ({ id: pid, name: p.name }));
-  room.set(id, ws);
-  ws.send(JSON.stringify({ type: 'welcome', id, peers: others }));
-  broadcast(room, { type: 'peer-joined', id, name: ws.name }, id);
-
-  ws.on('message', (raw) => {
-    let msg;
-    try { msg = JSON.parse(raw); } catch { return; }
-    if (msg.type === 'name') {
-      ws.name = cleanName(msg.name);
-      broadcast(room, { type: 'name', id, name: ws.name }, id);
-    } else if (msg.type === 'signal') {
-      const target = room.get(msg.to);
-      if (target && target !== ws && target.readyState === 1) {
-        target.send(JSON.stringify({ type: 'signal', from: id, data: msg.data }));
+  return http.createServer(async (req, res) => {
+    const json = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); };
+    try {
+      const pathname = decodeURIComponent(new URL(req.url, config.origin).pathname);
+      if (pathname === '/health/live') return json(200, { live: true });
+      if (pathname === '/health/ready') { const ok = await ready(); return json(ok ? 200 : 503, { ready: ok, scope: 'service-api-only' }); }
+      if (pathname === '/api/join') {
+        if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); throw new ApiError(405, 'method_not_allowed'); }
+        if ((req.headers.origin && req.headers.origin !== config.origin) || (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site']))) throw new ApiError(403, 'origin_rejected');
+        // Deliberately use socket address; do not trust spoofable forwarded headers.
+        if (!limiter(req.socket.remoteAddress)) { res.setHeader('Retry-After', '60'); throw new ApiError(429, 'rate_limited'); }
+        if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) throw new ApiError(415, 'json_required');
+        return json(200, await issueJoin(config, await readBody(req)));
       }
-    }
+      if (!['GET', 'HEAD'].includes(req.method)) throw new ApiError(405, 'method_not_allowed');
+      const asset = pathname === '/' || /^\/r\/[A-Za-z0-9_-]{16,64}\/?$/.test(pathname) ? 'index.html' : pathname.slice(1);
+      // Serve only built public assets, never SDK source, configuration or dotfiles.
+      if (!['index.html', 'style.css', 'assets/app.js', 'assets/app.js.map'].includes(asset)) throw new ApiError(404, 'not_found');
+      const data = await readFile(path.join(publicDir, asset)).catch(() => { throw new ApiError(404, 'not_found'); });
+      res.writeHead(200, { 'Content-Type': TYPES[path.extname(asset)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+      res.end(req.method === 'HEAD' ? undefined : data);
+    } catch (error) { json(error.status || (error instanceof URIError ? 400 : 503), { error: { code: error.code || 'service_unavailable' } }); }
   });
-
-  ws.on('close', () => {
-    if (room.get(id) === ws) room.delete(id);
-    if (room.size === 0) rooms.delete(roomId);
-    else broadcast(room, { type: 'peer-left', id });
-  });
-  ws.on('error', () => ws.terminate());
-});
-
-// Drop dead sockets; also keeps proxies (e.g. Render) from idling out connections.
-setInterval(() => {
-  for (const ws of wss.clients) {
-    if (!ws.isAlive) { ws.terminate(); continue; }
-    ws.isAlive = false;
-    ws.ping();
-  }
-}, 30000);
-
-server.listen(PORT, () => console.log(`ainda-estou-aqui-videos listening on :${PORT}`));
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    const config = loadConfig();
+    await access(path.join(PUBLIC_DIR, 'assets/app.js'));
+    const server = createApp(config);
+    server.listen(config.port, config.host, () => console.log(`Application listening on ${config.host}:${config.port}`));
+    for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(1), 10000).unref(); });
+  } catch (error) { console.error(`Startup failed: ${error.code === 'ENOENT' ? 'run npm run build first' : error.message}`); process.exitCode = 1; }
+}

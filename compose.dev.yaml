@@ -1,0 +1,14 @@
+# Linux host networking; browser and SFU must be on this machine for these loopback settings.
+services:
+  livekit:
+    image: livekit/livekit-server:v1.13.7
+    network_mode: host
+    command: [--config, /etc/livekit.yaml]
+    volumes: [./deploy/livekit.dev.yaml:/etc/livekit.yaml:ro]
+  app:
+    build: .
+    network_mode: host
+    env_file: .env
+    environment:
+      HOST: 127.0.0.1
+    depends_on: [livekit]

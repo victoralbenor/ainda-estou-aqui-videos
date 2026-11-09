@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+test('benchmark reports absent and measured per-path evidence without claiming acceptance', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'aea-report-')); t.after(() => rm(directory, { recursive: true, force: true }));
+  const cli = (...args) => execFileSync(process.execPath, ['tools/benchmark/cli.js', ...args, '--dir', directory], { encoding: 'utf8' });
+  cli('prepare', '--scenario', 'B01'); cli('report');
+  let summary = JSON.parse(await readFile(path.join(directory, 'summary.json')));
+  assert.equal(summary.status, 'NOT RUN'); assert.equal(summary.paths[0].telemetryCoverage, 0);
+  const manifest = JSON.parse(await readFile(path.join(directory, 'manifest.json')));
+  manifest.measurementStartUtc = '2026-11-08T12:00:00Z';
+  await writeFile(path.join(directory, 'manifest.json'), JSON.stringify(manifest));
+  const base = { publicationId: 'screen-video', codec: 'video/H264', metrics: { kind: 'video', frameWidth: 1920, frameHeight: 1080, framesPerSecond: 30 } };
+  await writeFile(path.join(directory, 'p1.ndjson'), JSON.stringify({ ...base, direction: 'outbound', deviceAlias: 'p1' }) + '\n');
+  await writeFile(path.join(directory, 'p2.ndjson'), Array.from({ length: 600 }, (_, i) => JSON.stringify({ ...base, direction: 'inbound', deviceAlias: 'p2', phase: 'measurement', utcTimestamp: new Date(Date.parse(manifest.measurementStartUtc) + i * 1000).toISOString(), mediaBytesDelta: 1000, renderedFrameCounter: i * 30 })).join('\n') + '\n');
+  cli('report'); summary = JSON.parse(await readFile(path.join(directory, 'summary.json')));
+  assert.equal(summary.status, 'INCONCLUSIVE'); assert.equal(summary.paths[0].telemetryCoverage, 1);
+  assert.equal(summary.paths[0].validFiveSecondWindows, 120); assert.equal(summary.paths[0].qualityFiveSecondFraction, 1);
+  assert.ok(summary.incomplete.includes('calibrated latency'));
+});
