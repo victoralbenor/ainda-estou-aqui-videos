@@ -1,0 +1,11 @@
+[
+  {"id":"B01","name":"One publisher / one viewer","participants":2,"publishers":1,"warmupSeconds":120,"measurementSeconds":600,"repeats":3,"conditions":["moving-detail","text","matched-AB-BA","latency-calibrated"]},
+  {"id":"B02","name":"Publisher fan-out 1/4/7/9 viewers","participants":10,"publishers":1,"warmupSeconds":120,"measurementSeconds":1200,"repeats":3,"conditions":["staged-viewers","single-representation","publisher-resources"]},
+  {"id":"B03","name":"Matched all-to-all 2/5/8","participants":8,"publishers":8,"warmupSeconds":120,"measurementSeconds":600,"repeats":3,"conditions":["matched-AB-BA","topology-stages","single-representation"]},
+  {"id":"B04","name":"Ten-device full quality","participants":10,"publishers":10,"warmupSeconds":300,"measurementSeconds":3600,"repeats":1,"conditions":["ten-physical-devices","ninety-active-paths","single-representation","all-motion","mixed-workload","screen-audio","latency-calibrated","unshaped-network"]},
+  {"id":"B05","name":"Ten-device adaptive","participants":10,"publishers":10,"warmupSeconds":300,"measurementSeconds":3600,"repeats":1,"blockedBy":"Measured B04 quality baseline and implemented/validated adaptation","conditions":["ten-physical-devices","ninety-grid-paths","verified-layers","layout-transitions","screen-audio"]},
+  {"id":"B06","name":"Profiles and capture compatibility","participants":2,"publishers":1,"warmupSeconds":120,"measurementSeconds":600,"repeats":1,"conditions":["profile-matrix","capture-surface-matrix","real-screen-audio"]},
+  {"id":"B07","name":"Network impairments","participants":10,"publishers":10,"warmupSeconds":120,"measurementSeconds":1800,"repeats":1,"conditions":["unshaped-reference","uplink-10-5-2","downlink-15-5","delay-50ms-each-way","loss-1-3-percent","burst-loss","verified-ice-tcp","verified-turn-tls","restore-confirmed"]},
+  {"id":"B08","name":"Lifecycle and recovery","participants":11,"publishers":10,"warmupSeconds":120,"measurementSeconds":900,"repeats":1,"conditions":["concurrent-admission","late-join","fifty-share-profile-cycles","app-restart","sfu-restart","five-second-outage","slot-reuse"]},
+  {"id":"B09","name":"Independent forwarding load","participants":10,"publishers":10,"warmupSeconds":120,"measurementSeconds":600,"repeats":1,"conditions":["independent-generators","generator-headroom","measured-layers","server-resources"]}
+]

@@ -1,0 +1,9 @@
+.git
+node_modules
+.env
+.env.*
+benchmark-results
+playwright-report
+test-results
+deploy/generated
+public/assets

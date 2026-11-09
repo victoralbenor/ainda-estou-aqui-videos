@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>Fonte de benchmark AEA</title>
+<style>body{margin:0;background:#101828;color:#fff;font-family:monospace}canvas{width:100vw;height:100vh;object-fit:contain}</style>
+<canvas width="1920" height="1080"></canvas>
+<script>
+const params=new URLSearchParams(location.search),seed=Number(params.get('seed')||42),offset=Number(params.get('offset')||0),mode=params.get('mode')||'motion';
+const c=document.querySelector('canvas'),x=c.getContext('2d'),start=performance.now();
+function draw(now){const frame=Math.floor((now-start+offset)/1000*30);x.fillStyle='#101828';x.fillRect(0,0,c.width,c.height);x.fillStyle='#fff';x.font='32px monospace';x.fillText(`seed=${seed} frame=${frame} UTC=${new Date().toISOString()} mode=${mode}`,30,55);
+for(let row=0;row<22;row++){x.font=`${16+row%4*4}px monospace`;x.fillStyle=['#f8fafc','#84cc16','#38bdf8'][row%3];x.fillText(`Linha ${row}: ação, memória, resolução; ABC abc 0123456789 — café.`,30,120+row*40);}
+if(mode!=='text'){for(let i=0;i<24;i++){x.fillStyle=`hsl(${(seed+i*37+frame)%360} 80% 60%)`;const p=(frame*(i%5+2)+i*73)%1800;x.fillRect(p,160+(i%8)*100,60,60);}}
+x.fillStyle=frame%30<3?'white':'#f97316';x.fillRect(1800,0,120,120);requestAnimationFrame(draw);}requestAnimationFrame(draw);
+</script>

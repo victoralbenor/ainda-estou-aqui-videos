@@ -1,15 +1,24 @@
+# Application only; this blueprint does not host the SFU or TURN server.
 services:
   - type: web
     name: ainda-estou-aqui-videos
     runtime: node
     plan: free
-    buildCommand: npm install
+    buildCommand: npm ci && npm run build
     startCommand: npm start
-    healthCheckPath: /
+    healthCheckPath: /health/ready
     envVars:
-      - key: TURN_URLS
+      - key: HOST
+        value: 0.0.0.0
+      - key: NODE_VERSION
+        value: 22.22.1
+      - key: APP_ORIGIN
         sync: false
-      - key: TURN_USERNAME
+      - key: LIVEKIT_URL
         sync: false
-      - key: TURN_CREDENTIAL
+      - key: LIVEKIT_INTERNAL_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
         sync: false
