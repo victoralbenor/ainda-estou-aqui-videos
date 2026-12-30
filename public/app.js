@@ -19,6 +19,10 @@ const $ = (id) => document.getElementById(id);
 // Reasons a stream can be below the selected quality ('starting' = bitrate still ramping up).
 const LIMITS = ['bandwidth', 'bitrate', 'cpu', 'other', 'starting'];
 const RAMP_UP_MS = 15000;
+// What a sharer tells each peer about its stream: free to watch, being sent, blocked,
+// needs permission, or permission asked for.
+const LIVE_STATES = ['open', 'watching', 'blocked', 'locked', 'requested'];
+const RESUME_MS = 120000;
 const show = (id) => { $(id).hidden = false; };
 
 function randomId(bytes) {
@@ -100,7 +104,9 @@ function initRoom(roomId) {
     if (selectedKey && tiles.has(selectedKey)) return selectedKey;
     selectedKey = null;
     let best = null;
-    for (const t of tiles.values()) if (t.key !== 'local' && (!best || t.seq > best.seq)) best = t;
+    // Streams being watched come before ones that only show the "Assistir" button.
+    const rank = (t) => (peers.get(t.key)?.live === 'watching' ? 1e9 : 0) + t.seq;
+    for (const t of tiles.values()) if (t.key !== 'local' && (!best || rank(t) > rank(best))) best = t;
     if (best) return best.key;
     return tiles.has('local') ? 'local' : tiles.keys().next().value;
   }
@@ -216,6 +222,7 @@ function initRoom(roomId) {
     $('share').hidden = true;
     $('share-rail').hidden = true;
     $('quality-group').hidden = true;
+    $('access-group').hidden = true;
     show('viewonly');
   }
 
@@ -274,9 +281,8 @@ function initRoom(roomId) {
         if (p) {
           p.name = msg.name;
           const t = tiles.get(p.id);
-          if (t) t.label.textContent = p.name;
-          renderPeers();
-          relayout();
+          if (t) { t.label.textContent = p.name; renderGate(p); }
+          refreshAccess(); // permissions are by name
         }
         break;
       }
@@ -305,7 +311,13 @@ function initRoom(roomId) {
       settingRemoteAnswer: false,
       queue: Promise.resolve(),
       senders: [],
-      sharing: false,
+      live: null,         // their stream to us: one of LIVE_STATES, or null when not sharing
+      kicked: false,      // they kicked us from it
+      viewing: false,     // our stream to them: being sent
+      requested: false,   // they asked for permission to watch it
+      sentLive: null,     // last state sent, to only send changes
+      videoMid: null,     // current video m-lines, so stats skip stale ones
+      outMid: () => null,
       prev: {},
       stats: {},
       limit: null,        // why our stream to this peer is degraded (debounced)
@@ -336,7 +348,7 @@ function initRoom(roomId) {
     };
     pc.ontrack = (e) => onRemoteTrack(p, e);
 
-    if (local) addShareTo(p);
+    if (local) sendLive(p);
     return p;
   }
 
@@ -344,6 +356,8 @@ function initRoom(roomId) {
     const p = peers.get(id);
     if (!p) return;
     peers.delete(id);
+    // A dropped connection comes back with a new id: pick up where we left off, without a new click.
+    if (p.live === 'watching') resume.set(nameKey(p.name), Date.now() + RESUME_MS);
     p.pc.onicecandidate = p.pc.onnegotiationneeded = p.pc.ontrack = p.pc.onsignalingstatechange = null;
     p.pc.close();
     removeTile(id);
@@ -359,6 +373,9 @@ function initRoom(roomId) {
 
   async function processSignal(p, data) {
     const pc = p.pc;
+    if (data.kind === 'live') return onLive(p, data);
+    if (data.kind === 'watch') return onWatch(p);
+    if (data.kind === 'unwatch') return onUnwatch(p);
     if (data.kind === 'share-stopped') {
       p.remoteQuality = null;
       removeTile(p.id);
@@ -392,36 +409,90 @@ function initRoom(roomId) {
   }
 
   // ---------- receiving ----------
-  function onRemoteTrack(p, { track, receiver, streams }) {
+  const resume = new Map(); // name key -> deadline to resume watching after a reconnect
+
+  function onLive(p, data) {
+    if (!LIVE_STATES.includes(data.state)) return;
+    p.live = data.state;
+    p.kicked = data.kicked === true;
+    if (!tiles.has(p.id)) {
+      const t = makeTile(p.id, p.name, false);
+      tiles.set(p.id, t);
+      grid.append(t.el);
+      t.gateBtn.onclick = () => (['watching', 'requested'].includes(p.live) ? unwatch(p) : sendSignal(p.id, { kind: 'watch' }));
+      t.stop.onclick = () => unwatch(p);
+    }
+    if (p.live !== 'watching') detachVideo(p);
+    renderGate(p);
+    renderPeers();
+
+    const key = nameKey(p.name);
+    if (p.live === 'open' && !p.kicked && resume.get(key) > Date.now()) sendSignal(p.id, { kind: 'watch' });
+    resume.delete(key);
+  }
+
+  function unwatch(p) {
+    sendSignal(p.id, { kind: 'unwatch' });
+    p.live = p.live === 'requested' ? 'locked' : 'open'; // the sharer confirms the real state
+    detachVideo(p);
+    renderGate(p);
+    renderPeers();
+  }
+
+  function detachVideo(p) {
+    const t = tiles.get(p.id);
+    if (!t) return;
+    t.video.srcObject = null;
+    t.enable.hidden = true;
+    t.stats.textContent = '';
+    setNotice(t, '');
+    p.remoteQuality = null;
+  }
+
+  // What covers a remote tile while there is no video to show.
+  function renderGate(p) {
+    const t = tiles.get(p.id);
+    if (!t || !p.live) return;
+    const [text, button] = {
+      open: [p.kicked ? `${p.name} tirou você da transmissão.` : `${p.name} está compartilhando a tela.`, 'Assistir'],
+      watching: ['Conectando…', 'Cancelar'],
+      blocked: [`${p.name} bloqueou você nesta transmissão.`, ''],
+      locked: [`Você precisa da permissão de ${p.name} para assistir.`, 'Pedir para assistir'],
+      requested: [`Aguardando ${p.name} permitir…`, 'Cancelar'],
+    }[p.live];
+    t.gateText.textContent = text;
+    t.gateBtn.textContent = button;
+    t.gateBtn.hidden = !button;
+    t.gateBtn.classList.toggle('primary', button !== 'Cancelar');
+    const playing = p.live === 'watching' && !!t.video.srcObject;
+    t.gate.hidden = playing;
+    t.el.classList.toggle('idle', !playing);
+  }
+
+  function onRemoteTrack(p, { track, receiver, transceiver, streams }) {
     // Lowest-latency playout.
     try {
       if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0;
       else if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0;
     } catch { /* unsupported value */ }
 
-    if (track.kind === 'video') p.videoTrackId = track.id; // so stats skip stale m-lines
+    const t = tiles.get(p.id);
+    if (!t || p.live !== 'watching') return; // stopped watching while the tracks were on their way
+    if (track.kind === 'video') p.videoMid = transceiver.mid;
     const stream = streams[0] || new MediaStream([track]);
-    let t = tiles.get(p.id);
-    if (!t) {
-      t = makeTile(p.id, p.name, false);
-      tiles.set(p.id, t);
-      grid.append(t.el);
-    }
     if (t.video.srcObject !== stream) {
       t.video.srcObject = stream;
-      stream.onremovetrack = () => {
-        if (!stream.getVideoTracks().length && t.video.srcObject === stream) removeTile(p.id);
-      };
       tryPlay(t);
     }
-    p.sharing = true;
-    renderPeers();
+    renderGate(p);
   }
 
   async function tryPlay(t) {
+    t.video.muted = t.userMuted;
     try {
       await t.video.play();
-    } catch {
+    } catch (e) {
+      if (e.name !== 'NotAllowedError') return; // e.g. stopped watching before it started
       // Autoplay policy blocked audio: play muted and ask for a click.
       t.video.muted = true;
       t.video.play().catch(() => {});
@@ -449,10 +520,13 @@ function initRoom(roomId) {
     const notice = document.createElement('span');
     notice.className = 'notice';
     notice.hidden = true;
-    info.append(label, stats, notice);
+    const viewers = document.createElement('span');
+    viewers.className = 'viewers';
+    viewers.hidden = true;
+    info.append(label, stats, viewers, notice);
     el.append(info);
 
-    const t = { key, el, video, label, stats, notice, userMuted: false, seq: ++tileSeq };
+    const t = { key, el, video, label, stats, viewers, notice, userMuted: false, seq: ++tileSeq };
     el._tile = t;
     // In spotlight/focus a single click selects the tile (double-click still goes fullscreen).
     el.addEventListener('click', (e) => {
@@ -478,7 +552,17 @@ function initRoom(roomId) {
       vol.min = 0; vol.max = 1; vol.step = 0.01; vol.value = 1;
       vol.setAttribute('aria-label', 'Volume');
       vol.oninput = () => { video.volume = Number(vol.value); };
-      bar.append(mute, vol);
+      t.stop = document.createElement('button');
+      t.stop.textContent = 'Parar de assistir';
+      bar.append(mute, vol, t.stop);
+
+      t.gate = document.createElement('div');
+      t.gate.className = 'gate';
+      t.gateText = document.createElement('p');
+      t.gateBtn = document.createElement('button');
+      t.gateBtn.type = 'button';
+      t.gate.append(t.gateText, t.gateBtn);
+      el.append(t.gate);
 
       const enable = document.createElement('button');
       enable.className = 'enable-audio';
@@ -511,7 +595,7 @@ function initRoom(roomId) {
 
   function removeTile(key) {
     const p = peers.get(key);
-    if (p) p.sharing = false;
+    if (p) p.live = null;
     const t = tiles.get(key);
     if (t) {
       t.video.srcObject = null;
@@ -539,9 +623,151 @@ function initRoom(roomId) {
       ul.append(li);
     };
     add(myName, !!local, true);
-    for (const p of peers.values()) add(p.name, p.sharing, false);
+    for (const p of peers.values()) add(p.name, !!p.live, false);
+    renderViewers();
     $('empty').hidden = tiles.size > 0;
     relayout();
+  }
+
+  // ---------- who can watch our stream ----------
+  // There are no accounts, so people are identified by name only.
+  // 'block': everyone but the blocked list. 'allow': only the allowed list.
+  const nameKey = (name) => name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+  const access = { mode: 'block', block: new Map(), allow: new Map() }; // lists: name key -> name as shown
+  try {
+    const saved = JSON.parse(lsGet('access')) || {};
+    if (saved.mode === 'allow') access.mode = 'allow';
+    for (const list of ['block', 'allow']) for (const n of saved[list] || []) access[list].set(nameKey(n), n);
+  } catch { /* start clean */ }
+  $('access-mode').value = access.mode;
+
+  const viewers = () => [...peers.values()].filter((p) => p.viewing);
+  const canWatch = (p) => (access.mode === 'allow') === access[access.mode].has(nameKey(p.name));
+
+  function liveState(p) {
+    if (p.viewing) return 'watching';
+    if (canWatch(p)) return 'open';
+    if (access.mode === 'block') return 'blocked';
+    return p.requested ? 'requested' : 'locked';
+  }
+
+  function sendLive(p, kicked = false) {
+    p.sentLive = liveState(p);
+    sendSignal(p.id, { kind: 'live', state: p.sentLive, kicked });
+  }
+
+  function startView(p) {
+    p.requested = false;
+    p.viewing = true;
+    sendLive(p); // before the tracks, so the viewer is expecting them
+    addShareTo(p);
+  }
+
+  function endView(p) {
+    p.viewing = false;
+    for (const s of p.senders) {
+      try { p.pc.removeTrack(s); } catch { /* connection closed */ }
+    }
+    p.senders = [];
+  }
+
+  function onWatch(p) {
+    if (!local || p.viewing) return;
+    if (canWatch(p)) startView(p);
+    else {
+      p.requested = access.mode === 'allow';
+      sendLive(p);
+    }
+    renderPeers();
+  }
+
+  function onUnwatch(p) {
+    p.requested = false;
+    endView(p);
+    if (local) sendLive(p);
+    renderPeers();
+  }
+
+  function kick(p) {
+    endView(p);
+    sendLive(p, true);
+    renderPeers();
+  }
+
+  // Apply the current permissions to everyone, after they or somebody's name changed.
+  function refreshAccess() {
+    for (const p of peers.values()) {
+      if (access.mode === 'block' && !canWatch(p)) p.requested = false;
+      if (!local) continue;
+      if (p.viewing && !canWatch(p)) endView(p);
+      if (p.requested && canWatch(p)) startView(p);
+      else if (p.sentLive !== liveState(p)) sendLive(p);
+    }
+    renderPeers();
+  }
+
+  function saveAccess() {
+    lsSet('access', JSON.stringify({ mode: access.mode, block: [...access.block.values()], allow: [...access.allow.values()] }));
+    refreshAccess();
+  }
+  $('access-mode').onchange = () => { access.mode = $('access-mode').value; saveAccess(); };
+
+  // Add or remove a name from the current mode's list. Being on one list takes it off the other.
+  function setListed(name, on) {
+    const key = nameKey(name);
+    if (on) {
+      access[access.mode].set(key, name);
+      access[access.mode === 'block' ? 'allow' : 'block'].delete(key);
+    } else access[access.mode].delete(key);
+    saveAccess();
+  }
+
+  function renderViewers() {
+    const watching = viewers();
+    const asking = [...peers.values()].filter((p) => p.requested);
+    const names = (list) => list.map((p) => p.name).join(', ');
+    $('viewer-count').textContent = local ? `${watching.length} assistindo` : '';
+
+    const ul = $('viewers');
+    ul.textContent = '';
+    const list = access[access.mode];
+    const row = (name, p) => {
+      const li = document.createElement('li');
+      const nm = document.createElement('span');
+      nm.className = 'name';
+      nm.textContent = nm.title = name;
+      li.append(nm);
+      const button = (text, onclick) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = text;
+        b.setAttribute('aria-label', `${text}: ${name}`);
+        b.onclick = onclick;
+        li.append(b);
+      };
+      if (p && (p.viewing || p.requested)) {
+        const tag = document.createElement('span');
+        tag.className = 'tag ' + (p.viewing ? 'watching' : 'requested');
+        tag.textContent = p.viewing ? 'VENDO' : 'PEDIU';
+        li.append(tag);
+      }
+      if (!p) nm.classList.add('muted');
+      if (p && p.viewing) button('Expulsar', () => kick(p));
+      const listed = list.has(nameKey(name));
+      const text = access.mode === 'block' ? (listed ? 'Desbloquear' : 'Bloquear') : (listed ? 'Revogar' : 'Permitir');
+      button(text, () => setListed(name, !listed));
+      ul.append(li);
+    };
+    for (const p of peers.values()) row(p.name, p);
+    // Listed people who aren't in the room, so a block can always be lifted.
+    const present = new Set([...peers.values()].map((p) => nameKey(p.name)));
+    for (const [key, name] of list) if (!present.has(key)) row(name, null);
+
+    const t = tiles.get('local');
+    if (!t) return;
+    t.viewers.textContent = (watching.length ? `👁 ${watching.length} assistindo: ${names(watching)}` : '👁 Ninguém assistindo')
+      + (asking.length ? ` · Pedindo para assistir: ${names(asking)}` : '');
+    t.viewers.hidden = false;
   }
 
   function setStatus(text) { $('status').textContent = text; }
@@ -665,7 +891,7 @@ function initRoom(roomId) {
     tiles.set('local', t);
     grid.prepend(t.el);
 
-    for (const p of peers.values()) addShareTo(p);
+    for (const p of peers.values()) sendLive(p);
     setShareUI(true);
     renderPeers();
   }
@@ -677,10 +903,9 @@ function initRoom(roomId) {
     stream.getTracks().forEach((t) => t.stop());
     if (procAudio) procAudio.stop(); // also stops the native helper
     for (const p of peers.values()) {
-      for (const s of p.senders) {
-        try { p.pc.removeTrack(s); } catch { /* connection closed */ }
-      }
-      p.senders = [];
+      endView(p);
+      p.requested = false;
+      p.sentLive = null;
       sendSignal(p.id, { kind: 'share-stopped' });
     }
     removeTile('local');
@@ -696,9 +921,10 @@ function initRoom(roomId) {
     p.limitRaw = null;
     p.sentQuality = '';
     p.shareStart = performance.now();
+    p.prev = {};
     for (const track of local.stream.getTracks()) {
       const tr = p.pc.addTransceiver(track, { direction: 'sendonly', streams: [local.stream] });
-      if (track.kind === 'video') preferCodecs(tr);
+      if (track.kind === 'video') { preferCodecs(tr); p.outMid = () => tr.mid; }
       p.senders.push(tr.sender);
     }
   }
@@ -765,15 +991,12 @@ function initRoom(roomId) {
     const byId = {};
     let inb = null, outb = null, pair = null;
     report.forEach((r) => { byId[r.id] = r; });
-    // Each share/stop cycle leaves old RTP entries behind; pick the ones for the current tracks.
+    // Each watch/stop cycle leaves old RTP entries behind; pick the ones for the current tracks.
     report.forEach((r) => {
       const kind = r.kind || r.mediaType;
       if (kind !== 'video') return;
-      if (r.type === 'inbound-rtp' && (!inb || r.trackIdentifier === p.videoTrackId)) inb = r;
-      else if (r.type === 'outbound-rtp') {
-        const src = byId[r.mediaSourceId];
-        if (!outb || (local && src && src.trackIdentifier === local.video.id)) outb = r;
-      }
+      if (r.type === 'inbound-rtp' && (!inb || r.mid === p.videoMid)) inb = r;
+      else if (r.type === 'outbound-rtp' && (!outb || r.mid === p.outMid())) outb = r;
     });
     report.forEach((r) => {
       if (r.type === 'transport' && r.selectedCandidatePairId) pair = byId[r.selectedCandidatePairId];
@@ -826,6 +1049,8 @@ function initRoom(roomId) {
       const l = byId[pair.localCandidateId], r = byId[pair.remoteCandidateId];
       if (l || r) s.path = (l && l.candidateType === 'relay') || (r && r.candidateType === 'relay') ? 'relay' : 'direto';
     }
+    if (p.live !== 'watching') s.in = null;
+    if (!p.viewing) s.out = null;
     p.stats = s;
   }
 
@@ -836,7 +1061,7 @@ function initRoom(roomId) {
   // ---------- diagnostics ----------
   const pixels = (w, h) => (w || 0) * (h || 0);
   const isScaled = (o) => pixels(o.w, o.h) > 0 && pixels(o.w, o.h) < pixels(o.srcW, o.srcH) * 0.9;
-  const activeOut = () => (local ? [...peers.values()].filter((p) => p.stats.out) : []);
+  const activeOut = () => (local ? viewers().filter((p) => p.stats.out) : []);
 
   // Turns the raw stats of our stream to one peer into one of LIMITS, or null when healthy.
   function rawLimit(p) {
@@ -950,7 +1175,7 @@ function initRoom(roomId) {
   // One entry per live stream, in either direction.
   function diagSections() {
     const out = activeOut().map((p) => ({ p, dir: 'out', rows: outRows(p) }));
-    const inn = [...peers.values()].filter((p) => p.sharing && p.stats.in).map((p) => ({ p, dir: 'in', rows: inRows(p) }));
+    const inn = [...peers.values()].filter((p) => p.live === 'watching' && p.stats.in).map((p) => ({ p, dir: 'in', rows: inRows(p) }));
     return [...out, ...inn];
   }
 
@@ -1017,7 +1242,7 @@ function initRoom(roomId) {
     renderDiag(sections);
     for (const p of peers.values()) {
       const t = tiles.get(p.id);
-      if (!t) continue;
+      if (!t || p.live !== 'watching') continue;
       const s = p.stats;
       const src = t.video.srcObject;
       const audio = !src || !src.getAudioTracks().length ? 'sem áudio' : t.video.muted ? 'áudio mudo' : 'áudio';
@@ -1031,7 +1256,7 @@ function initRoom(roomId) {
       const active = activeOut();
       setNotice(lt, senderNotice(active));
       if (!active.length) {
-        lt.stats.textContent = peers.size ? 'enviando…' : 'aguardando espectadores';
+        lt.stats.textContent = viewers().length ? 'enviando…' : 'aguardando espectadores';
       } else {
         // Each viewer gets its own encode, so show the worst one.
         const size = (p) => pixels(p.stats.out.w, p.stats.out.h);
@@ -1040,7 +1265,7 @@ function initRoom(roomId) {
         const first = worst.stats;
         const total = active.reduce((sum, p) => sum + p.stats.out.bps, 0);
         lt.stats.textContent =
-          `${Math.round(first.out.fps)} fps · ${fmtRes(first.out)}${differs ? ` (pior: ${worst.name})` : ''} · ${fmtMbps(total)} envio · ${active.length} espectador${active.length > 1 ? 'es' : ''} · ${local && local.audio ? 'com áudio' : 'sem áudio'}`;
+          `${Math.round(first.out.fps)} fps · ${fmtRes(first.out)}${differs ? ` (pior: ${worst.name})` : ''} · ${fmtMbps(total)} envio · ${local && local.audio ? 'com áudio' : 'sem áudio'}`;
       }
     }
   }

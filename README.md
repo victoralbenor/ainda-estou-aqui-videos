@@ -9,6 +9,7 @@ Browser-based screen sharing for a small group (2 to 5 friends), tuned for games
 1. Open the site and click **Create room**.
 2. Copy the link and send it to your friends.
 3. Click **Share screen**.
+4. Friends see that you are live and click **Assistir** (Watch) to start receiving the video. Nothing is sent to anyone who doesn't click.
 
 Use **Chrome or Edge**. Firefox cannot share system audio.
 
@@ -17,6 +18,16 @@ Use **Chrome or Edge**. Firefox cannot share system audio.
 **Mobile devices can only watch**, not share.
 
 **Tip:** run games in *borderless windowed* mode. Exclusive fullscreen can capture as black or stutter.
+
+## Who can watch
+
+While you are live, your own tile shows how many people are watching and their names. Under **Sua transmissão** in the sidebar you can:
+
+- **Expulsar** (kick): stop sending to someone, for example if they are away. They can click **Assistir** again whenever they want.
+- **Bloquear** (block): kick someone and keep them out until you click **Desbloquear**.
+- Change **Quem pode assistir** to **Só quem eu permitir** (only people I allow). Nobody can watch until you click **Permitir**, including people already watching. Friends can ask to watch, and the stream starts for them once you allow it.
+
+The mode and lists are saved in your browser. There are no accounts, so people are identified **by name**: someone who changes their name gets around a block.
 
 ## Windows app
 

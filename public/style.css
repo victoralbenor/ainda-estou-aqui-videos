@@ -110,10 +110,15 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
 .seg button:hover { color: var(--text); }
 .seg button.active { background: var(--accent); color: #fff; }
 
-#people { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-#people li { display: flex; align-items: center; gap: 6px; min-width: 0; }
-#people .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-#people .tag { flex: none; font-size: 10px; font-weight: 700; letter-spacing: .06em; color: #fff; background: var(--danger); border-radius: 999px; padding: 1px 7px; }
+.names { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.names li { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.names .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.names .tag { flex: none; font-size: 10px; font-weight: 700; letter-spacing: .06em; color: #fff; background: var(--danger); border-radius: 999px; padding: 1px 7px; }
+
+.names .tag.watching { background: #2b8a3e; }
+.names .tag.requested { background: #ffb224; color: #000; }
+#viewers .name { flex: 1; }
+#viewers button { flex: none; padding: 2px 7px; font-size: 12px; background: var(--bg); }
 
 /* collapsed rail */
 .rail {
@@ -187,6 +192,18 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
 .tile .label { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile .stats { font-size: 11px; color: #d3d7de; font-variant-numeric: tabular-nums; }
 .tile .notice { font-size: 12px; color: #ffb224; background: #000b; border-radius: 4px; padding: 2px 6px; margin: 2px 0 0 -6px; align-self: flex-start; }
+.tile .viewers { font-size: 12px; overflow-wrap: anywhere; }
+.tile .gate {
+  position: absolute; inset: 0; padding: 12px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center;
+}
+.tile .gate p { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.tile.idle .bar { display: none; }
+.layout-spotlight .tile:not(.main) .viewers { display: none; }
+.layout-spotlight .tile:not(.main) .gate { padding: 20px 6px 4px; }
+.layout-spotlight .tile:not(.main) .gate p { font-size: 11px; }
+.layout-spotlight .tile:not(.main) .gate:has(button:not([hidden])) p { display: none; }
+.layout-spotlight .tile:not(.main) .gate button { padding: 4px 10px; font-size: 12px; }
 .tile .bar {
   position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 8px;
   background: linear-gradient(transparent, #000a); display: flex; gap: 6px; align-items: center;
@@ -210,6 +227,7 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
 #who::backdrop { background: #000c; }
 #who form { display: flex; flex-direction: column; gap: 16px; }
 #who .who-title { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: .04em; text-align: center; }
+#who .who-warn { text-align: center; }
 #who input { font-size: 16px; padding: 10px 12px; }
 #who button { font-size: 16px; padding: 10px; }
 

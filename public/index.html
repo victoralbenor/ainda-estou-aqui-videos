@@ -88,7 +88,18 @@
 
           <section class="group">
             <h2>Nesta sala</h2>
-            <ul id="people"></ul>
+            <ul id="people" class="names"></ul>
+          </section>
+
+          <section class="group" id="access-group">
+            <h2>Sua transmissão <span id="viewer-count" class="layout-name"></span></h2>
+            <label class="field"><span>Quem pode assistir</span>
+              <select id="access-mode" autocomplete="off">
+                <option value="block">Todos, menos bloqueados</option>
+                <option value="allow">Só quem eu permitir</option>
+              </select>
+            </label>
+            <ul id="viewers" class="names"></ul>
           </section>
 
           <details id="diag" class="group">
@@ -150,6 +161,7 @@
   <dialog id="who">
     <form method="dialog">
       <p class="who-title">QUEM ESTÁ AÍ?</p>
+      <p class="warn who-warn">⚠️ Põe o nome na moralzinha aí, senão eu vou meter login nessa porra ⚠️</p>
       <input id="who-name" maxlength="24" required autocomplete="nickname" placeholder="Seu nome" aria-label="Seu nome">
       <button class="primary">Entrar</button>
     </form>
