@@ -18,6 +18,16 @@ Use **Chrome or Edge**. Firefox cannot share system audio.
 
 **Tip:** run games in *borderless windowed* mode. Exclusive fullscreen can capture as black or stutter.
 
+## Windows app
+
+Want to share only one app's audio, such as just the game? Download the Windows app:
+
+**[Download the Windows app](https://github.com/victoralbenor/ainda-estou-aqui-videos/releases/latest/download/AindaEstouAqui-Setup.exe)**
+
+It works like the website, but lets you share audio from a single app instead of the whole system. It requires Windows 10 version 2004 or newer.
+
+The app is not code-signed, so Windows SmartScreen may show a warning. Click **More info** (Mais informações), then **Run anyway** (Executar assim mesmo).
+
 ## Quality and bandwidth
 
 The sharer uploads one stream per viewer, so the upload needed is about:
