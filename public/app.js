@@ -30,9 +30,24 @@ function randomId(bytes) {
   return btoa(String.fromCharCode(...buf)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+// Accepts a full room link or just the room code.
+function roomIdFrom(text) {
+  const m = text.trim().match(/(?:^|\/r\/)([A-Za-z0-9_-]{16,64})\/?(?:[?#].*)?$/);
+  return m ? m[1] : null;
+}
+
 function initLanding() {
   show('landing');
   $('create').onclick = () => { location.href = '/r/' + randomId(16); }; // 16 bytes -> 22 chars
+  if (!window.aeaDesktop) return;
+  show('join');
+  $('join-link').oninput = () => { $('join-error').hidden = true; };
+  $('join').onsubmit = (e) => {
+    e.preventDefault();
+    const id = roomIdFrom($('join-link').value);
+    if (id) location.href = '/r/' + id;
+    else { show('join-error'); $('join-link').focus(); }
+  };
 }
 
 function initRoom(roomId) {
@@ -1280,6 +1295,8 @@ function initRoom(roomId) {
 let desktopReady = null;
 if (window.aeaDesktop) {
   document.querySelectorAll('#download-windows, .download-windows-link').forEach((a) => { a.hidden = true; });
+  document.querySelector('#landing .note').hidden = true; // describes the download link
+  show('leave');
   desktopReady = new Promise((resolve) => {
     const sc = document.createElement('script');
     sc.src = '/desktop.js';

@@ -14,6 +14,15 @@
     <h1>Ainda Estou Aqui Videos</h1>
     <p class="muted">Compartilhamento de tela com baixa latência para você e seus amigos.</p>
     <button id="create" class="primary big">Criar sala</button>
+    <!-- Desktop client only: it has no address bar to open a room link with -->
+    <form id="join" hidden novalidate>
+      <label for="join-link" class="muted">ou entre em uma sala existente</label>
+      <div class="join-row">
+        <input id="join-link" placeholder="Cole o link da sala" autocomplete="off" spellcheck="false" aria-describedby="join-error">
+        <button type="submit">Entrar</button>
+      </div>
+      <p id="join-error" class="warn" role="alert" hidden>Link inválido. Peça o link da sala para quem criou e cole aqui.</p>
+    </form>
     <a id="download-windows" href="https://github.com/victoralbenor/ainda-estou-aqui-videos/releases/latest/download/AindaEstouAqui-Setup.exe">Baixar app para Windows</a>
     <p class="muted note">Compartilhe o áudio só do jogo, sem chamadas do Discord ou notificações.</p>
   </main>
@@ -118,6 +127,7 @@
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
             <span class="lbl">Copiar link</span>
           </button>
+          <a id="leave" class="side-link" href="/" hidden>Voltar ao início</a>
           <a class="download-windows-link" href="https://github.com/victoralbenor/ainda-estou-aqui-videos/releases/latest/download/AindaEstouAqui-Setup.exe">Baixar app para Windows</a>
           <span id="status" class="muted"></span>
         </div>

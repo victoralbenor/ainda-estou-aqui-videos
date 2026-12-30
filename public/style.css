@@ -47,12 +47,16 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
 }
 
 #landing { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; }
+#join:not([hidden]) { display: flex; flex-direction: column; align-items: center; gap: 8px; width: min(420px, 100%); margin-top: 12px; }
+.join-row { display: flex; gap: 8px; width: 100%; }
+.join-row input { flex: 1; min-width: 0; }
+#join .warn { margin: 0; }
 #download-windows {
   font-size: 14px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px;
   background: transparent; color: var(--text); text-decoration: none;
 }
 #download-windows:hover { border-color: var(--muted); }
-#download-windows:focus-visible, .download-windows-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#download-windows:focus-visible, .download-windows-link:focus-visible, .side-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* ---------- room shell ---------- */
 #room { display: flex; height: 100vh; height: 100dvh; overflow: hidden; }
@@ -77,8 +81,8 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
 .side-foot { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
 .side-foot button { display: flex; align-items: center; justify-content: center; gap: 8px; }
 #status { font-size: 12px; min-height: 1.4em; }
-.download-windows-link { font-size: 12px; color: var(--muted); text-align: center; text-decoration: underline; text-underline-offset: 2px; }
-.download-windows-link:hover { color: var(--text); }
+.download-windows-link, .side-link { font-size: 12px; color: var(--muted); text-align: center; text-decoration: underline; text-underline-offset: 2px; }
+.download-windows-link:hover, .side-link:hover { color: var(--text); }
 
 .share-btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding: 12px 16px; font-size: 15px; font-weight: 600; }
 .i-stop { display: none; }
