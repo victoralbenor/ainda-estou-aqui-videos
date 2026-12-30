@@ -159,6 +159,7 @@ function createWindow(initialUrl) {
     minHeight: 360,
     backgroundColor: '#0e0f12',
     title: 'Ainda Estou Aqui Videos',
+    icon: path.join(__dirname, 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
