@@ -58,6 +58,14 @@
                 <option value="30">30 Mbps</option>
               </select>
             </label>
+            <label class="field"><span>Priorizar</span>
+              <select id="prio" autocomplete="off" aria-describedby="prio-hint">
+                <option value="fps" selected>Fluidez</option>
+                <option value="balanced">Equilibrado</option>
+                <option value="res">Nitidez</option>
+              </select>
+            </label>
+            <p id="prio-hint" class="muted hint">Se a conexão ou o PC não der conta: Fluidez reduz a resolução, Nitidez reduz o fps.</p>
           </section>
 
           <section class="group">
@@ -82,6 +90,13 @@
             <h2>Nesta sala</h2>
             <ul id="people"></ul>
           </section>
+
+          <details id="diag" class="group">
+            <summary>Diagnóstico</summary>
+            <div id="diag-body"></div>
+            <button id="diag-copy" type="button">Copiar diagnóstico</button>
+            <p class="muted hint">Últimos minutos de estatísticas, sem nomes nem link da sala. Nada é enviado automaticamente.</p>
+          </details>
         </div>
 
         <div class="side-foot">
