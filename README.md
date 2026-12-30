@@ -34,7 +34,15 @@ The sharer uploads one stream per viewer, so the upload needed is about:
 
 > bitrate x viewers, for example 12 Mbps x 3 viewers = 36 Mbps
 
+The selected resolution is a maximum. When the connection or the encoder can't keep up, **Priorizar** (Prioritize) decides what gives way:
+
+- **Fluidez** (default): keeps fps, lowers resolution. Best for fast games.
+- **Equilibrado:** lowers a bit of both.
+- **Nitidez:** keeps resolution, lowers fps. Best for text and slow games.
+
 If the stream stutters, lower the quality preset. Each viewer's tile shows fps, bitrate, round-trip time (RTT), and whether the connection is **direct** or **relay** (relay means traffic goes through a TURN server).
+
+When quality is reduced, a notice on the tile tells both the streamer and the viewer why. Open **Diagnóstico** in the sidebar for details per connection. **Copiar diagnóstico** copies the last few minutes of statistics so you can send them to someone. The report has no names, IP addresses, or room link, and the app never uploads it.
 
 ## Run it locally
 

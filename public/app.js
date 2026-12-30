@@ -12,7 +12,13 @@ const RESOLUTIONS = {
   source: null,
 };
 
+// What to keep when bandwidth or the encoder can't sustain the selected quality.
+const PRIORITIES = { fps: 'maintain-framerate', balanced: 'balanced', res: 'maintain-resolution' };
+
 const $ = (id) => document.getElementById(id);
+// Reasons a stream can be below the selected quality ('starting' = bitrate still ramping up).
+const LIMITS = ['bandwidth', 'bitrate', 'cpu', 'other', 'starting'];
+const RAMP_UP_MS = 15000;
 const show = (id) => { $(id).hidden = false; };
 
 function randomId(bytes) {
@@ -302,6 +308,9 @@ function initRoom(roomId) {
       sharing: false,
       prev: {},
       stats: {},
+      limit: null,        // why our stream to this peer is degraded (debounced)
+      sentQuality: '',    // last 'quality' signal sent, to only send changes
+      remoteQuality: null, // the same info, reported by the peer about its stream to us
     };
     peers.set(id, p);
 
@@ -351,7 +360,13 @@ function initRoom(roomId) {
   async function processSignal(p, data) {
     const pc = p.pc;
     if (data.kind === 'share-stopped') {
+      p.remoteQuality = null;
       removeTile(p.id);
+      return;
+    }
+    if (data.kind === 'quality') {
+      const dim = (n) => (Number.isFinite(n) && n > 0 ? Math.round(n) : 0);
+      p.remoteQuality = { limit: LIMITS.includes(data.limit) ? data.limit : null, w: dim(data.w), h: dim(data.h) };
       return;
     }
     if (data.description) {
@@ -431,10 +446,13 @@ function initRoom(roomId) {
     label.textContent = isLocal ? name + ' (você)' : name;
     const stats = document.createElement('span');
     stats.className = 'stats';
-    info.append(label, stats);
+    const notice = document.createElement('span');
+    notice.className = 'notice';
+    notice.hidden = true;
+    info.append(label, stats, notice);
     el.append(info);
 
-    const t = { key, el, video, label, stats, userMuted: false, seq: ++tileSeq };
+    const t = { key, el, video, label, stats, notice, userMuted: false, seq: ++tileSeq };
     el._tile = t;
     // In spotlight/focus a single click selects the tile (double-click still goes fullscreen).
     el.addEventListener('click', (e) => {
@@ -674,6 +692,10 @@ function initRoom(roomId) {
   $('share-rail').onclick = () => (local ? stopShare() : startShare());
 
   function addShareTo(p) {
+    p.limit = null;
+    p.limitRaw = null;
+    p.sentQuality = '';
+    p.shareStart = performance.now();
     for (const track of local.stream.getTracks()) {
       const tr = p.pc.addTransceiver(track, { direction: 'sendonly', streams: [local.stream] });
       if (track.kind === 'video') preferCodecs(tr);
@@ -711,7 +733,7 @@ function initRoom(roomId) {
       enc.maxFramerate = 60;
       enc.priority = 'high';
       enc.networkPriority = 'high';
-      params.degradationPreference = 'maintain-framerate';
+      params.degradationPreference = PRIORITIES[$('prio').value];
       await sender.setParameters(params);
     } catch (e) {
       // Retry with the essentials only, in case a field is unsupported.
@@ -719,6 +741,7 @@ function initRoom(roomId) {
         const params = sender.getParameters();
         if (params.encodings && params.encodings.length) {
           params.encodings[0].maxBitrate = qualityBps();
+          params.degradationPreference = PRIORITIES[$('prio').value];
           await sender.setParameters(params);
         }
       } catch (e2) {
@@ -734,6 +757,7 @@ function initRoom(roomId) {
   }
   $('res').onchange = applyQuality;
   $('bitrate').onchange = applyQuality;
+  $('prio').onchange = () => { for (const p of peers.values()) p.senders.forEach(tuneSender); };
 
   // ---------- stats ----------
   async function collect(p) {
@@ -769,6 +793,11 @@ function initRoom(roomId) {
         w: inb.frameWidth, h: inb.frameHeight,
         bps: rate(inb.bytesReceived, inb.timestamp, p.prev.inBytes, p.prev.inTs),
       };
+      const lost = (inb.packetsLost || 0) - (p.prev.inLost || 0);
+      const got = (inb.packetsReceived || 0) - (p.prev.inPackets || 0);
+      if (p.prev.inTs && got >= 0 && lost + got > 0) s.in.loss = Math.max(0, lost) / (Math.max(0, lost) + got);
+      s.in.freezes = inb.freezeCount;
+      p.prev.inLost = inb.packetsLost; p.prev.inPackets = inb.packetsReceived;
       p.prev.inBytes = inb.bytesReceived; p.prev.inTs = inb.timestamp;
     } else { p.prev.inTs = 0; }
     if (outb) {
@@ -777,10 +806,23 @@ function initRoom(roomId) {
         w: outb.frameWidth, h: outb.frameHeight,
         bps: rate(outb.bytesSent, outb.timestamp, p.prev.outBytes, p.prev.outTs),
       };
+      const src = byId[outb.mediaSourceId] || {};
+      const remote = byId[outb.remoteId];
+      const codec = byId[outb.codecId];
+      Object.assign(s.out, {
+        srcW: src.width, srcH: src.height, srcFps: src.framesPerSecond,
+        reason: outb.qualityLimitationReason, // none | cpu | bandwidth | other (absent in some browsers)
+        durations: outb.qualityLimitationDurations,
+        encoder: outb.encoderImplementation,
+        hw: outb.powerEfficientEncoder,
+        codec: codec && codec.mimeType ? codec.mimeType.replace('video/', '') : null,
+        loss: remote ? remote.fractionLost : undefined,
+      });
       p.prev.outBytes = outb.bytesSent; p.prev.outTs = outb.timestamp;
     } else { p.prev.outTs = 0; }
     if (pair) {
       if (typeof pair.currentRoundTripTime === 'number') s.rtt = pair.currentRoundTripTime * 1000;
+      if (s.out) s.out.available = pair.availableOutgoingBitrate;
       const l = byId[pair.localCandidateId], r = byId[pair.remoteCandidateId];
       if (l || r) s.path = (l && l.candidateType === 'relay') || (r && r.candidateType === 'relay') ? 'relay' : 'direto';
     }
@@ -791,8 +833,188 @@ function initRoom(roomId) {
   const fmtMbps = (bps) => (bps / 1e6).toFixed(1) + ' Mbps';
   const fmtTail = (s) => `RTT ${s.rtt == null ? '–' : Math.round(s.rtt) + ' ms'} · ${s.path || '…'}`;
 
+  // ---------- diagnostics ----------
+  const pixels = (w, h) => (w || 0) * (h || 0);
+  const isScaled = (o) => pixels(o.w, o.h) > 0 && pixels(o.w, o.h) < pixels(o.srcW, o.srcH) * 0.9;
+  const activeOut = () => (local ? [...peers.values()].filter((p) => p.stats.out) : []);
+
+  // Turns the raw stats of our stream to one peer into one of LIMITS, or null when healthy.
+  function rawLimit(p) {
+    const o = p.stats.out;
+    if (!o) return null;
+    const limited = o.reason && o.reason !== 'none';
+    if (!limited && !isScaled(o)) return null;
+    // The bitrate estimate starts low and climbs, so a soft image at first is normal.
+    if (o.reason !== 'cpu' && performance.now() - p.shareStart < RAMP_UP_MS) return 'starting';
+    // WebRTC also says 'bandwidth' when our own bitrate cap, not the connection, is the bottleneck.
+    if (o.reason === 'bandwidth' && o.available >= qualityBps() * 1.1) return 'bitrate';
+    return limited && LIMITS.includes(o.reason) ? o.reason : 'other';
+  }
+
+  // Only report a change after it holds for a few polls, so the notice doesn't flicker.
+  function updateLimit(p) {
+    const raw = rawLimit(p);
+    p.limitCount = raw === p.limitRaw ? p.limitCount + 1 : 1;
+    p.limitRaw = raw;
+    if (p.limitCount >= 3) p.limit = raw;
+
+    const o = p.stats.out;
+    if (!o || !o.srcW) return;
+    const msg = { kind: 'quality', limit: p.limit, w: o.srcW, h: o.srcH };
+    const key = JSON.stringify(msg);
+    if (key !== p.sentQuality) { p.sentQuality = key; sendSignal(p.id, msg); }
+  }
+
+  function senderNotice(active) {
+    const by = (limit) => active.filter((p) => p.limit === limit);
+    const names = (list) => list.map((p) => p.name).join(', ');
+    const cpu = by('cpu');
+    if (cpu.length) {
+      return cpu.some((p) => p.stats.out.hw === false)
+        ? 'Seu PC não está dando conta: o vídeo está sendo codificado pelo processador. Reduza a resolução.'
+        : 'Seu PC não está dando conta de codificar o vídeo. Limite o fps do jogo ou reduza a resolução.';
+    }
+    const bw = by('bandwidth');
+    if (bw.length > 1 && bw.length === active.length) {
+      return `Conexão insuficiente para os ${bw.length} espectadores: provavelmente o seu upload. Reduza a resolução.`;
+    }
+    if (bw.length && active.length > 1) return `Conexão insuficiente para ${names(bw)}. Os outros estão bem.`;
+    if (bw.length) return `Conexão insuficiente para ${names(bw)}: pode ser o seu upload ou a internet de lá.`;
+    if (by('bitrate').length) {
+      return `${fmtMbps(qualityBps())} por espectador é pouco para esta imagem. Aumente a taxa de bits ou reduza a resolução.`;
+    }
+    if (by('other').length) return `Qualidade reduzida para ${names(by('other'))}.`;
+    if (by('starting').length) return 'Ajustando a qualidade…';
+    // Capture smaller than the preset: nothing is wrong, but the preset can't be reached.
+    const want = qualityRes();
+    const o = active[0] && active[0].stats.out;
+    if (o && o.srcW && want && !want.max && o.srcW < want.width * 0.9 && o.srcH < want.height * 0.9) {
+      return `A tela ou janela compartilhada só tem ${o.srcW}×${o.srcH}.`;
+    }
+    return '';
+  }
+
+  function viewerNotice(p) {
+    const q = p.remoteQuality;
+    const i = p.stats.in;
+    if (q && q.limit === 'starting') return 'Ajustando a qualidade…';
+    if (q && q.limit === 'cpu') return `O PC de ${p.name} não está dando conta de codificar o vídeo.`;
+    if (q && q.limit === 'bandwidth') return `Qualidade reduzida: conexão insuficiente entre você e ${p.name}.`;
+    if (q && q.limit === 'bitrate') return `Qualidade reduzida: taxa de bits escolhida por ${p.name} é baixa para esta imagem.`;
+    if (q && q.limit === 'other') return 'Qualidade reduzida.';
+    if (i && i.loss > 0.05) return `Perda de pacotes na conexão (${fmtPct(i.loss)}).`;
+    return '';
+  }
+
+  function setNotice(t, text) {
+    if (t.notice.textContent !== text) t.notice.textContent = text;
+    t.notice.hidden = !text;
+  }
+
+  const LIMIT_TEXT = {
+    bandwidth: 'conexão', bitrate: 'taxa de bits selecionada', cpu: 'codificação (PC)', other: 'outro', starting: 'ajustando no início',
+  };
+  const fmtPct = (x) => (x * 100).toFixed(1) + '%';
+  const fmtSize = (w, h) => (w && h ? `${w}×${h}` : '–');
+  const isNum = (x) => typeof x === 'number';
+
+  function outRows(p) {
+    const o = p.stats.out;
+    const d = o.durations;
+    const enc = [o.codec, o.hw === true ? 'placa de vídeo' : o.hw === false ? 'processador' : null, o.encoder];
+    return [
+      ['Limitado por', p.limit ? LIMIT_TEXT[p.limit] : 'nada'],
+      ['Captura', fmtSize(o.srcW, o.srcH) + (isNum(o.srcFps) ? ` · ${Math.round(o.srcFps)} fps` : '')],
+      ['Enviado', `${fmtSize(o.w, o.h)} · ${Math.round(o.fps)} fps · ${fmtMbps(o.bps)}`],
+      isNum(o.available) && ['Banda estimada', fmtMbps(o.available)],
+      isNum(o.loss) && ['Perda', fmtPct(o.loss)],
+      enc.some(Boolean) && ['Codificador', enc.filter(Boolean).join(' · ')],
+      d && ['Tempo limitado', `conexão ${Math.round(d.bandwidth || 0)} s · PC ${Math.round(d.cpu || 0)} s`],
+      ['Rota', fmtTail(p.stats)],
+    ].filter(Boolean);
+  }
+
+  function inRows(p) {
+    const i = p.stats.in;
+    const q = p.remoteQuality;
+    return [
+      q && ['Limitado por', q.limit ? LIMIT_TEXT[q.limit] : 'nada'],
+      q && q.w && ['Captura', fmtSize(q.w, q.h)],
+      ['Recebido', `${fmtSize(i.w, i.h)} · ${Math.round(i.fps)} fps · ${fmtMbps(i.bps)}`],
+      isNum(i.loss) && ['Perda', fmtPct(i.loss)],
+      isNum(i.freezes) && ['Travadas', String(i.freezes)],
+      ['Rota', fmtTail(p.stats)],
+    ].filter(Boolean);
+  }
+
+  // One entry per live stream, in either direction.
+  function diagSections() {
+    const out = activeOut().map((p) => ({ p, dir: 'out', rows: outRows(p) }));
+    const inn = [...peers.values()].filter((p) => p.sharing && p.stats.in).map((p) => ({ p, dir: 'in', rows: inRows(p) }));
+    return [...out, ...inn];
+  }
+
+  function renderDiag(sections) {
+    if (!$('diag').open) return;
+    const body = $('diag-body');
+    body.textContent = '';
+    for (const { p, dir, rows } of sections) {
+      const h = document.createElement('h3');
+      h.textContent = (dir === 'out' ? 'Enviando para ' : 'Recebendo de ') + p.name;
+      const dl = document.createElement('dl');
+      for (const [k, v] of rows) {
+        const dt = document.createElement('dt');
+        const dd = document.createElement('dd');
+        dt.textContent = k;
+        dd.textContent = v;
+        dl.append(dt, dd);
+      }
+      body.append(h, dl);
+    }
+    if (!sections.length) body.textContent = 'Nenhuma transmissão ativa.';
+  }
+  $('diag').ontoggle = () => renderDiag(diagSections());
+
+  // Recent samples for the copied report. Kept in memory only; nothing is uploaded.
+  const history = [];
+  let polls = 0;
+  let peerNo = 0;
+  function record(sections) {
+    if (polls++ % 5 || !sections.length) return;
+    const time = new Date().toISOString().slice(11, 19);
+    for (const { p, dir, rows } of sections) {
+      p.no = p.no || ++peerNo; // numbered, so the report has no names
+      history.push(`${time} ${dir === 'out' ? 'envio para' : 'recebendo de'} #${p.no} | ${rows.map(([k, v]) => `${k}: ${v}`).join(' | ')}`);
+    }
+    if (history.length > 400) history.splice(0, history.length - 400);
+  }
+
+  $('diag-copy').onclick = async () => {
+    const pick = (id) => $(id).selectedOptions[0].textContent;
+    const text = [
+      'Diagnóstico - Ainda Estou Aqui Videos',
+      `Data: ${new Date().toISOString()} (horários em UTC)`,
+      `Navegador: ${navigator.userAgent}`,
+      `Seleção: ${pick('res')} | ${pick('bitrate')} | Priorizar: ${pick('prio')}`,
+      '',
+      ...(history.length ? history : ['Nenhuma transmissão registrada.']),
+    ].join('\n');
+    const btn = $('diag-copy');
+    try {
+      await navigator.clipboard.writeText(text);
+      btn.textContent = 'Copiado!';
+    } catch {
+      btn.textContent = 'Não foi possível copiar';
+    }
+    setTimeout(() => { btn.textContent = 'Copiar diagnóstico'; }, 1500);
+  };
+
   async function pollStats() {
     await Promise.all([...peers.values()].map((p) => collect(p).catch(() => {})));
+    if (local) for (const p of peers.values()) updateLimit(p);
+    const sections = diagSections();
+    record(sections);
+    renderDiag(sections);
     for (const p of peers.values()) {
       const t = tiles.get(p.id);
       if (!t) continue;
@@ -802,17 +1024,23 @@ function initRoom(roomId) {
       t.stats.textContent = s.in
         ? `${Math.round(s.in.fps)} fps · ${fmtRes(s.in)} · ${fmtMbps(s.in.bps)} · ${fmtTail(s)} · ${audio}`
         : 'conectando…';
+      setNotice(t, s.in ? viewerNotice(p) : '');
     }
     const lt = tiles.get('local');
     if (lt) {
-      const active = [...peers.values()].filter((p) => p.stats.out);
+      const active = activeOut();
+      setNotice(lt, senderNotice(active));
       if (!active.length) {
         lt.stats.textContent = peers.size ? 'enviando…' : 'aguardando espectadores';
       } else {
-        const first = active[0].stats;
+        // Each viewer gets its own encode, so show the worst one.
+        const size = (p) => pixels(p.stats.out.w, p.stats.out.h);
+        const worst = active.reduce((a, b) => (size(b) < size(a) ? b : a));
+        const differs = active.some((p) => size(p) !== size(worst));
+        const first = worst.stats;
         const total = active.reduce((sum, p) => sum + p.stats.out.bps, 0);
         lt.stats.textContent =
-          `${Math.round(first.out.fps)} fps · ${fmtRes(first.out)} · ${fmtMbps(total)} envio · ${active.length} espectador${active.length > 1 ? 'es' : ''} · ${local && local.audio ? 'com áudio' : 'sem áudio'}`;
+          `${Math.round(first.out.fps)} fps · ${fmtRes(first.out)}${differs ? ` (pior: ${worst.name})` : ''} · ${fmtMbps(total)} envio · ${active.length} espectador${active.length > 1 ? 'es' : ''} · ${local && local.audio ? 'com áudio' : 'sem áudio'}`;
       }
     }
   }
