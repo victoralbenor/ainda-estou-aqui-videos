@@ -30,5 +30,11 @@ if (allowed) {
     // PCM feed: cb(ArrayBuffer of f32le stereo 48 kHz). Returns an unsubscribe function.
     onPcm: (cb) => { pcmListeners.add(cb); return () => pcmListeners.delete(cb); },
     onAudioEnded: (cb) => { endedListeners.add(cb); return () => endedListeners.delete(cb); },
+    // cb(version) once an update is downloaded, including when that happened before this page loaded.
+    onUpdateReady: (cb) => {
+      ipcRenderer.on('aea:update-ready', (_e, version) => cb(version));
+      ipcRenderer.invoke('aea:update-version').then((version) => { if (version) cb(version); });
+    },
+    installUpdate: () => ipcRenderer.invoke('aea:update-install'),
   });
 }

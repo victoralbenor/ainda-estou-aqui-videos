@@ -1,7 +1,7 @@
 {
   "name": "ainda-estou-aqui-desktop",
   "productName": "Ainda Estou Aqui Videos",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Windows desktop client for Ainda Estou Aqui Videos with per-application audio sharing",
   "private": true,
   "main": "src/main.js",
@@ -21,13 +21,33 @@
     "appId": "com.victoralbenor.aindaestouaquivideos",
     "productName": "Ainda Estou Aqui Videos",
     "artifactName": "AindaEstouAqui-Setup.exe",
-    "directories": { "output": "dist" },
-    "files": ["src/**/*", "package.json"],
+    "directories": {
+      "output": "dist"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "victoralbenor",
+      "repo": "ainda-estou-aqui-videos"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
     "extraResources": [
-      { "from": "bin/audio-helper.exe", "to": "audio-helper.exe" }
+      {
+        "from": "bin/audio-helper.exe",
+        "to": "audio-helper.exe"
+      }
     ],
     "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "src/icon.png"
     },
     "nsis": {
@@ -36,5 +56,8 @@
       "artifactName": "AindaEstouAqui-Setup.exe",
       "shortcutName": "Ainda Estou Aqui Videos"
     }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

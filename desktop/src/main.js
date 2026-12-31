@@ -1,6 +1,7 @@
 'use strict';
 
 const { app, BrowserWindow, Menu, shell, session, ipcMain, desktopCapturer, clipboard, dialog } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const { spawn, execFile } = require('child_process');
 const path = require('path');
 
@@ -146,6 +147,33 @@ ipcMain.handle('aea:audio-stop', (event) => {
   if (trusted(event)) stopCapture();
 });
 
+// ---------- updates ----------
+// New versions come from GitHub Releases. They download in the background and install when the app
+// closes, or right away if the user accepts the notice in the page. A running stream is never interrupted.
+const UPDATE_INTERVAL = 4 * 60 * 60 * 1000; // the app often stays open for days
+let updateVersion = null; // set once an update is downloaded and ready to install
+
+function startUpdates() {
+  if (!app.isPackaged) return;
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('error', (e) => console.warn('update failed:', e && e.message));
+  autoUpdater.on('update-downloaded', (info) => {
+    updateVersion = info.version;
+    if (win) win.webContents.send('aea:update-ready', updateVersion);
+  });
+  const check = () => autoUpdater.checkForUpdates()
+    .then((r) => r && r.downloadPromise)
+    .catch(() => { /* reported by the error event */ });
+  check();
+  setInterval(check, UPDATE_INTERVAL);
+}
+
+ipcMain.handle('aea:update-version', (event) => (trusted(event) ? updateVersion : null));
+ipcMain.handle('aea:update-install', (event) => {
+  if (trusted(event) && updateVersion) autoUpdater.quitAndInstall(true, true); // silent, then reopen
+});
+
 // ---------- window ----------
 let win = null;
 
@@ -265,6 +293,7 @@ if (!app.requestSingleInstanceLock()) {
 
     buildMenu();
     createWindow(roomUrlFromArgv(process.argv) || BASE_URL);
+    startUpdates();
   });
 
   app.on('window-all-closed', () => app.quit());

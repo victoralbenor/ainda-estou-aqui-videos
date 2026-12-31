@@ -28,6 +28,15 @@ npm run dist            # helper publish + electron-builder -> dist/AindaEstouAq
 
 CI (`.github/workflows/windows-client.yml`) does the same on `v*` tags and attaches `AindaEstouAqui-Setup.exe` to the GitHub Release. The installer is unsigned, so Windows SmartScreen will warn.
 
+## Release a new version
+
+Installed clients (1.1.0 and newer) update themselves from GitHub Releases using `electron-updater`. They check at startup and every 4 hours, download in the background, and install when the app closes or when the user clicks **Reiniciar agora**. Version 1.0.0 has no updater and needs one manual reinstall.
+
+1. Raise the version: `cd desktop && npm version <x.y.z> --no-git-tag-version`, then commit.
+2. Tag that commit `v<x.y.z>` and push the tag. CI fails if the tag and `desktop/package.json` differ.
+
+The release must include `latest.yml`, which is what clients read to find the new version. Changes to the web UI only need a site deployment, not a client release.
+
 ## How per-process audio works
 
 1. `audio-helper list` enumerates audio sessions on the default output device (IAudioSessionManager2) to fill the picker.
