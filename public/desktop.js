@@ -34,6 +34,11 @@
   .aea-pick .app .live { margin-left: auto; font-size: 11px; color: #3fb950; }
   .aea-pick footer { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 18px; border-top: 1px solid var(--line, #262a31); }
   .aea-pick .hint { color: var(--muted, #8a919c); font-size: 12px; margin: 0; }
+  .aea-update { position: fixed; right: 16px; bottom: 16px; z-index: 900; width: min(340px, calc(100% - 32px)); padding: 12px 14px;
+    background: var(--panel, #17191e); color: var(--text, #e6e8eb); border: 1px solid var(--line, #262a31); border-radius: 10px; }
+  .aea-update p { margin: 0 0 4px; }
+  .aea-update .hint { color: var(--muted, #8a919c); font-size: 12px; }
+  .aea-update .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
   `;
   const style = document.createElement('style');
   style.textContent = css;
@@ -320,6 +325,24 @@
       throw e;
     }
   }
+
+  // ---------- update notice ----------
+  let notifiedVersion = null;
+  function showUpdate(version) {
+    if (version === notifiedVersion) return;
+    notifiedVersion = version;
+    document.querySelector('.aea-update')?.remove();
+    const restart = el('button', { type: 'button', class: 'primary', text: 'Reiniciar agora' });
+    const later = el('button', { type: 'button', text: 'Depois' });
+    const box = el('div', { class: 'aea-update', role: 'status' },
+      el('p', { text: `Atualização ${version} pronta` }),
+      el('p', { class: 'hint', text: 'Reiniciar sai da sala e encerra sua transmissão. Se preferir, ela é instalada quando você fechar o app.' }),
+      el('div', { class: 'row' }, later, restart));
+    later.onclick = () => box.remove();
+    restart.onclick = () => { restart.disabled = true; D.installUpdate(); };
+    document.body.append(box);
+  }
+  if (D.onUpdateReady) D.onUpdateReady(showUpdate); // missing in clients older than 1.1.0
 
   window.aeaDesktopUI = { pick, createProcessAudio };
 })();
