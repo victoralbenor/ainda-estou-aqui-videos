@@ -10,6 +10,8 @@ const BASE_ORIGIN = new URL(BASE_URL).origin;
 
 // Remote audio from other participants must play without a prior click.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// Keep captured frames on the GPU. Downscaling them on the CPU held high-resolution screens far below 60 fps.
+app.commandLine.appendSwitch('enable-features', 'WebRtcAllowWgcUsingTexture');
 
 // ---------- room links ----------
 // Accepts any http(s) URL shaped like /r/<id> and maps it onto the configured server.
